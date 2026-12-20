@@ -67,6 +67,8 @@ python slm_benchmark.py bonsai2-9b
 python slm_benchmark.py --update qwen3-4b-instruct-2507 lfm3-1.7b
 ```
 
+The current `qwen3-4b-instruct-2507` preset uses one 8192-token slot with zero-VRAM `--spec-type ngram-cache` speculative decoding (tested on llama.cpp b13526), which accelerates repeated schema and SQL phrases directly from the semantic model prompt without extra draft weights.
+
 The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp --spec-draft-n-max 2` (tested on llama.cpp b13526). Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
 
 The `qwen4-35b-a3b` preset downloads both [UD-IQ3_XXS shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-IQ3_XXS) (26.76 GiB total). On upstream llama.cpp b13526 it keeps the experts in system RAM, sizes a GPU expert cache automatically and reads per-layer embeddings on demand from the SSD. It uses one 8192-token slot with thinking and MTP off.

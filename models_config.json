@@ -12,6 +12,7 @@
       "context_size": 8192,
       "gpu_layers": 99,
       "parallel": 1,
+      "spec_type": "ngram-cache",
       "flash_attn": "on",
       "fit": "off",
       "batch_size": 4096,
@@ -21,7 +22,7 @@
       "min_p": 0.0,
       "repeat_penalty": 1.05,
       "presence_penalty": 1.5,
-      "description": "Qwen3-4B-Instruct-2507 (4-bit) - Qwen recommended params, full GPU"
+      "description": "Qwen3-4B-Instruct-2507 (4-bit, ngram-cache speculative decoding, full GPU)"
     },
     "qwen3.5-4b": {
       "model_path": "models/mtp/Qwen3.5-4B-Q4_K_M.gguf",

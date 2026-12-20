@@ -1248,6 +1248,7 @@ def analyze_all_runs(date=None):
         sem_model = records[0].get('semantic_model') or 'unmarked'
         sem_model = os.path.splitext(sem_model)[0]
         cfg = records[0].get('model_config') or {}
+        spec_type = cfg.get('spec_type') or ''
         all_summaries.append({
             'model': run_model,
             'timestamp': run_ts,
@@ -1263,7 +1264,8 @@ def analyze_all_runs(date=None):
             'max_duration_per_question': round(float(max(durations)), 2),
             'avg_tokens_per_s': round(sum(tps_values) / len(tps_values), 1) if tps_values else None,
             'avg_completion_tokens': round(sum(s['completion_tokens'] for s in scores) / max(n_total, 1), 1),
-            'mtp': bool(cfg.get('spec_type')),
+            'spec_type': spec_type or None,
+            'mtp': 'mtp' in spec_type.lower(),
             'cpu_moe': bool(cfg.get('cpu_moe')),
             'reasoning': cfg.get('reasoning', cfg.get('reasoning_budget')),
         })
@@ -1311,13 +1313,27 @@ def _step_value_at(points, x):
     return val
 
 
+def _spec_badge(row):
+    """Return concise speculative-decoding badge ('MTP', 'ngram', 'spec') or None."""
+    raw = row.get('spec_type')
+    spec_type = '' if pd.isna(raw) else str(raw).strip().lower()
+    if 'mtp' in spec_type or bool(row.get('mtp')):
+        return 'MTP'
+    if 'ngram' in spec_type:
+        return 'ngram'
+    if spec_type and spec_type != 'none':
+        return 'spec'
+    return None
+
+
 def _run_tag_line(row):
-    """Build a short metadata tag line (MTP, MoE, median outlier, tok/s) for a plotted run."""
+    """Build a short metadata tag line (MTP/ngram, MoE, median outlier, tok/s) for a plotted run."""
     tags = []
     if bool(row.get('cpu_moe')):
         tags.append('MoE CPU')
-    if bool(row.get('mtp')):
-        tags.append('MTP')
+    spec = _spec_badge(row)
+    if spec:
+        tags.append(spec)
     med = row.get('median_duration_per_question')
     avg = row.get('avg_duration_per_question')
     if pd.notna(med) and pd.notna(avg) and med > 0 and avg >= 1.8 * med:
@@ -1340,12 +1356,11 @@ def _sample_polyline_obstacles(xs, ys, step=0.6):
     return pts
 
 
-def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim):
+def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim, *, reserved_boxes=None):
     """Place direct text annotations cleanly by scoring candidate offsets against obstacles."""
     x_span = max(xlim[1] - xlim[0], 1e-6)
     y_span = max(ylim[1] - ylim[0], 1e-6)
-    # Approximate data-unit size of a 2-line label on a 15x8.2 figure
-    placed_boxes = []
+    placed_boxes = list(reserved_boxes or [])
 
     candidates = [
         (10, 8, 'left', 'bottom'),
@@ -1360,6 +1375,8 @@ def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim):
         (-14, 18, 'right', 'bottom'),
         (14, -18, 'left', 'top'),
         (-14, -18, 'right', 'top'),
+        (28, 18, 'left', 'bottom'),
+        (10, -28, 'left', 'top'),
     ]
 
     for spec in specs:
@@ -1412,10 +1429,10 @@ def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim):
                 if (x0 - pad_x) <= ox <= (x1 + pad_x) and (y0 - pad_y) <= oy <= (y1 + pad_y):
                     score += 30.0
 
-            # Penalize overlapping already-placed labels
+            # Penalize overlapping already-placed labels and arrow callout pills
             for bx0, by0, bx1, by1 in placed_boxes:
-                if x0 < bx1 + 0.4 and x1 > bx0 - 0.4 and y0 < by1 + 0.4 and y1 > by0 - 0.4:
-                    score += 80.0
+                if x0 < bx1 + 0.5 and x1 > bx0 - 0.5 and y0 < by1 + 0.6 and y1 > by0 - 0.6:
+                    score += 150.0
 
             # Slight preference for closer, upright placements
             score += (abs(dx_pt) + abs(dy_pt)) * 0.05
@@ -1532,6 +1549,7 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
 
     label_specs = []
     obstacle_xy = []
+    reserved_boxes = []
     title_prefix = 'Text to SQL'
 
     if has_all_runs:
@@ -1621,7 +1639,7 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                     marker='o', s=32, linewidth=1.5, alpha=0.9, zorder=5
                 )
             # For right-to-left arrows (lx < px), rad > 0 bows upward and rad < 0 bows downward
-            rad = 0.12 if ly_m >= 95 else -0.14
+            rad = 0.12 if ly_m >= 90 else -0.14
             ax.annotate(
                 '',
                 xy=(lx_m, ly_m),
@@ -1636,11 +1654,10 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
             )
             if lx_m > 0 and px_m / lx_m >= 1.15:
                 speedup = px_m / lx_m
-                added_mtp = (
-                    'mtp' in l_sub.columns and bool(l_sub['mtp'].any())
-                    and ('mtp' not in p_sub.columns or not bool(p_sub['mtp'].any()))
-                )
-                callout = f'{speedup:.1f}× faster' + (' (MTP)' if added_mtp else '')
+                latest_badges = [b for b in (_spec_badge(r) for _, r in l_sub.iterrows()) if b]
+                prev_badges = {b for b in (_spec_badge(r) for _, r in p_sub.iterrows()) if b}
+                added_badge = next((b for b in latest_badges if b not in prev_badges), None)
+                callout = f'{speedup:.1f}× faster' + (f' ({added_badge})' if added_badge else '')
                 # Quadratic Bezier midpoint sits at midpoint + 0.5 * perp_offset
                 dx, dy = lx_m - px_m, ly_m - py_m
                 # Convert approximate perpendicular arc apex into data coords
@@ -1650,6 +1667,10 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                 arc_x = (px_m + lx_m) / 2.0 + 0.5 * rad * uy * x_scale
                 arc_y = (py_m + ly_m) / 2.0 - 0.5 * rad * ux * y_scale
                 arc_y = max(ylim[0] + 1.5, min(ylim[1] - 1.2, arc_y))
+                pill_w = (len(callout) * 0.42 + 1.0) * ((xlim[1] - xlim[0]) / 45.0)
+                pill_h = 1.9 * ((ylim[1] - ylim[0]) / 33.0)
+                reserved_boxes.append((arc_x - pill_w / 2, arc_y - pill_h / 2,
+                                       arc_x + pill_w / 2, arc_y + pill_h / 2))
                 obstacle_xy.append((arc_x, arc_y))
                 ax.text(
                     arc_x, arc_y, callout,
@@ -1690,7 +1711,8 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                     'color': '#475569',
                 })
 
-        _place_non_overlapping_labels(ax, label_specs, obstacle_xy, xlim, ylim)
+        _place_non_overlapping_labels(ax, label_specs, obstacle_xy, xlim, ylim,
+                                      reserved_boxes=reserved_boxes)
 
         # Legend combining period/frontier cues and model identity
         handles = []
