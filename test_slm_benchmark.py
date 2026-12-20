@@ -53,6 +53,7 @@ def test_prompt_overrides_apply_to_one_run_and_its_feedback(tmp_path, monkeypatc
     assert prompts[::2] == prompts[1::2]
     assert prompts[0] == 'Use SQL'
     assert 'v_transactions' in prompts[2] and 'SUM(sale_amount)' in prompts[2]
+    assert 'SELECT DISTINCT s_store_name FROM store ORDER BY s_store_name' in prompts[2]
     assert next(bench._sql_runs('default'))[0]['semantic_model'] == 'semantic_model_simplified'
 
     invalid = tmp_path / 'invalid.yaml'
@@ -91,46 +92,90 @@ def test_retired_runs_do_not_displace_sql_or_unmarked_baseline(tmp_path, monkeyp
         assert bench.duckdb.sql("SELECT timestamp FROM results_filtered WHERE model = 'control'").fetchall() == [('20260402_123456',)]
 
 
-def test_chart_splits_runs_at_july_with_shared_scales_and_model_markers(tmp_path, monkeypatch):
-    import matplotlib.pyplot as plt
+def test_strict_scoring_rejects_extra_columns_in_both_paths():
+    ref_rows = [{'cat': 'Books', 'total': 100.0}, {'cat': 'Music', 'total': 200.0}]
+    reordered = [{'amt': 200.4, 'category': 'Music'}, {'amt': 99.8, 'category': 'Books'}]
+    extra_col = [{'cat': 'Books', 'total': 100.0, 'extra': 1}, {'cat': 'Music', 'total': 200.0, 'extra': 2}]
+    wrong_val = [{'cat': 'Books', 'total': 100.0}, {'cat': 'Music', 'total': 250.0}]
+
+    assert bench._compare_stored_results(ref_rows, reordered) == 'exact'
+    assert bench._compare_stored_results(ref_rows, extra_col) == 'superset'
+    assert bench._compare_stored_results(ref_rows, wrong_val) == 'mismatch'
+    assert bench._compare_stored_results(ref_rows, ref_rows[:1]) == 'row_mismatch'
+    assert bench._compare_stored_results(ref_rows, [], result_truncated=True) == 'row_mismatch'
+
+    with duckdb.connect() as con:
+        ref_sql = "SELECT * FROM (VALUES ('Books', 100.0), ('Music', 200.0)) t(cat, total)"
+        reordered_sql = "SELECT * FROM (VALUES (200.4, 'Music'), (99.8, 'Books')) t(amt, category)"
+        superset_sql = "SELECT * FROM (VALUES ('Books', 100.0, 1), ('Music', 200.0, 2)) t(cat, total, extra)"
+        assert bench.compare_query_results(ref_sql, reordered_sql, con) == 'exact'
+        assert bench.compare_query_results(ref_sql, superset_sql, con) == 'superset'
+
+
+def test_ask_question_truncates_oversized_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
+    monkeypatch.setattr(bench, 'timestamp', '20261220_180000')
+    monkeypatch.setattr(bench, 'max_attempts', 1)
+    monkeypatch.setattr(bench, 'enable_feedback_loop', False)
+    monkeypatch.setattr(bench, 'MAX_STORED_RESULT_ROWS', 5)
+    monkeypatch.setattr(bench, 'get_ai_response', lambda *args, **kwargs: 'SELECT 1 AS n')
+    monkeypatch.setattr(bench, 'execute_sql_once', lambda query: (bench.pd.DataFrame({'n': list(range(8))}), None))
+
+    bench.ask_question(['Too many rows?'], 'big-model', system_prompt='Use SQL')
+    saved = json.loads((tmp_path / 'log' / '20261220_180000_big-model.json').read_text(encoding='utf-8'))
+    assert saved[0]['result_count'] == 8
+    assert saved[0]['result'] == []
+    assert saved[0]['result_truncated'] is True
+
+
+def test_chart_unifies_half_year_runs_with_frontiers_speedup_and_agg(tmp_path, monkeypatch):
     from matplotlib.markers import MarkerStyle
 
     monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
-    monkeypatch.setattr(plt, 'show', lambda: None)
     runs = bench.pd.DataFrame({
         'timestamp': ['20260701_000000', '20260630_235959', '20260413_110649',
                       '20260413_121427', '20260413_133401', '20260702_000000'],
         'model': ['qwen', 'qwen', 'gemma', 'gemma', 'gemma', 'other'],
         'accuracy_percent': [90, 95, 100, 75, 95, 70],
-        'avg_duration_per_question': [8, 9, 42, 45, 52.72, 3],
+        'avg_duration_per_question': [4, 16, 42, 45, 52.72, 3],
+        'mtp': [True, False, False, False, False, False],
     })
-    bench.plot_results(runs)
-    fig = plt.gcf()
-    try:
-        first, second = fig.axes
-        assert first.get_ylabel() == 'H1 2026'
-        assert second.get_ylabel() == 'H2 2026'
-        assert first.get_position().y0 > second.get_position().y1
-        assert first.get_shared_x_axes().joined(first, second)
-        assert not first.get_xticklabels() and second.get_xticklabels()
-        assert not first.spines['bottom'].get_visible()
-        assert first.get_xlim() == second.get_xlim() == (0, 45)
-        assert first.get_ylim() == second.get_ylim() == (75, 100)
-        assert '2 models, 4 runs' in fig.get_suptitle()
-        points = [{tuple(xy): (tuple(c.get_facecolors()[0]), c.get_paths()[0].vertices.tolist())
-                   for c in ax.collections for xy in c.get_offsets()} for ax in fig.axes]
-        assert set(points[0]) == {(9, 95), (42, 100), (45, 75)}
-        assert set(points[1]) == {(8, 90)}
-        assert points[0][9, 95] == points[1][8, 90]
-        assert points[0][42, 100] == points[0][45, 75]
-        assert points[0][9, 95][0] != points[0][42, 100][0]
-        assert points[0][9, 95][1] != points[0][42, 100][1]
-        for handle in fig.legends[0].get_lines():
-            marker = MarkerStyle(handle.get_marker())
-            xy = {'qwen': (9, 95), 'gemma': (42, 100)}[handle.get_label()]
-            assert marker.get_path().transformed(marker.get_transform()).vertices.tolist() == points[0][xy][1]
-    finally:
-        plt.close(fig)
+    fig = bench.plot_results(runs, show=False)
+    assert fig is not None
+    assert (tmp_path / 'chart.png').is_file()
+    assert len(fig.axes) == 1
+    ax = fig.axes[0]
+    assert ax.get_xlim() == (0, 45)
+    assert list(ax.get_yticks()) == [75, 80, 85, 90, 95, 100]
+    assert 'H1 → H2 2026' in fig.get_suptitle()
+    assert '2 models, 4 runs' in fig.get_suptitle()
+
+    # Both H1 (dashed) and H2 (solid) Pareto frontier lines exist
+    linestyles = {line.get_linestyle() for line in ax.get_lines()}
+    assert {'--', '-'}.issubset(linestyles)
+
+    # Speedup arrow callout & target zone exist, with no outside-window footnote
+    texts = [t.get_text() for t in ax.texts]
+    assert any('4.0× faster (MTP)' in t for t in texts)
+    assert any('Target zone' in t for t in texts)
+    assert not any('Outside window' in t for t in texts)
+
+    # Model markers stay consistent between scatter collections and legend handles
+    point_shapes = {
+        tuple(xy): c.get_paths()[0].vertices.tolist()
+        for c in ax.collections if len(c.get_offsets()) and len(c.get_paths())
+        for xy in c.get_offsets()
+    }
+    assert {(16, 95), (42, 100), (45, 75), (4, 90)}.issubset(point_shapes)
+    assert (3, 70) not in point_shapes
+    assert point_shapes[(16, 95)] == point_shapes[(4, 90)]
+    assert point_shapes[(42, 100)] == point_shapes[(45, 75)]
+    assert point_shapes[(16, 95)] != point_shapes[(42, 100)]
+
+    legend_handles = {h.get_label(): h for h in fig.legends[0].get_lines()}
+    for model, xy in [('qwen', (4, 90)), ('gemma', (42, 100))]:
+        marker = MarkerStyle(legend_handles[model].get_marker())
+        assert marker.get_path().transformed(marker.get_transform()).vertices.tolist() == point_shapes[xy]
 
 
 def test_chart_skips_empty_or_out_of_range_history(tmp_path, monkeypatch, capsys):

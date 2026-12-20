@@ -44,6 +44,7 @@ test_semantic_model_url = str(PROJECT_DIR / 'semantic_models' / 'semantic_model_
 questions_url           = str(PROJECT_DIR / 'questions' / 'questions.json')
 model0                  = "claude-opus-4-6"
 enable_feedback_loop    = True
+MAX_STORED_RESULT_ROWS  = 50_000
 MODEL_CONFIGS           = {}
 _token_accumulator      = {"completion_tokens": 0, "generation_ms": 0.0}
 
@@ -762,63 +763,6 @@ def execute_sql_once(query):
     return result_container["result"], None
 
 
-def execute_sql_with_retry(query, test_model):
-    """Execute SQL with retry on syntax errors. Returns (result, attempt, query, retry_llm_elapsed)."""
-    attempt = 1
-    current_query = query.strip()
-    retry_llm_elapsed = 0.0
-
-    while attempt <= max_attempts:
-        result_container = {"result": None, "error": None}
-
-        def query_thread():
-            try:
-                result_container["result"] = con.execute(current_query).fetchdf()
-            except duckdb.InterruptException:
-                result_container["error"] = f"Query interrupted after timeout of {TIMEOUT_SECONDS} seconds."
-            except Exception as e:
-                result_container["error"] = str(e)
-
-        thread = threading.Thread(target=query_thread)
-        thread.start()
-
-        start_time = time.time()
-        while thread.is_alive():
-            elapsed = time.time() - start_time
-            if elapsed > TIMEOUT_SECONDS:
-                con.interrupt()
-                thread.join()
-                return f"Query execution timed out after {TIMEOUT_SECONDS} seconds.", attempt, "query runs forever", retry_llm_elapsed
-            time.sleep(0.01)
-
-        if result_container["error"]:
-            print(current_query)
-            print(f"Attempt {attempt}/{max_attempts} failed with error: {result_container['error']}")
-
-            if attempt == max_attempts:
-                return f"Max attempts reached. Last error: {result_container['error']}", attempt, current_query, retry_llm_elapsed
-
-            message = (
-                f"The following SQL query failed: '{current_query}'.\n"
-                f"Error message: {result_container['error']}\n"
-                f"Please provide the corrected SQL query. Return only the corrected query without explanation."
-            )
-
-            t0 = time.time()
-            corrected_query = get_ai_response(message, test_model)
-            retry_llm_elapsed += time.time() - t0
-
-            if corrected_query.startswith("Error"):
-                return f"Failed to get corrected query: {corrected_query}", attempt, current_query, retry_llm_elapsed
-
-            current_query = corrected_query.strip()
-            attempt += 1
-        else:
-            return result_container["result"], attempt, current_query, retry_llm_elapsed
-
-    return "Unexpected error or loop termination", attempt, current_query, retry_llm_elapsed
-
-
 # ============================================
 # Test runner
 # ============================================
@@ -841,6 +785,7 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
             sql_query_or_error = get_ai_response(x, test_model, system_prompt=system_prompt)
             llm_elapsed += time.time() - t0
             query_result_data_json = []
+            result_truncated = False
             attempts_count = None
             error_details = None
             server_errors = []
@@ -901,9 +846,14 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
 
                 if current_result is not None:
                     print(current_result)
-                    query_result_data_json = current_result.to_dict('records')
-                    error_details = None
                     result_row_count = len(current_result)
+                    if result_row_count > MAX_STORED_RESULT_ROWS:
+                        query_result_data_json = []
+                        result_truncated = True
+                        print(f"Result has {result_row_count:,} rows (> {MAX_STORED_RESULT_ROWS:,}); omitting rows from JSON log.")
+                    else:
+                        query_result_data_json = current_result.to_dict('records')
+                    error_details = None
                 else:
                     if not error_details:
                         error_details = f"Execution Error: query failed after {attempts_count} attempts"
@@ -919,7 +869,7 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
             generation_s = round(_token_accumulator["generation_ms"] / 1000, 2)
             tokens_per_s = round(completion_tokens / generation_s, 1) if generation_s > 0 else None
             print(f" ### LLM: {llm_elapsed:.1f}s | Exec: {exec_elapsed:.1f}s | Total: {duration:.1f}s ###")
-            results_data.append({
+            record = {
                 "model": test_model,
                 "SF": SF,
                 "semantic_model": pathlib.Path(semantic_model).stem,
@@ -939,7 +889,10 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
                 "error_details": error_details,
                 "server_errors": server_errors,
                 "model_config": model_config
-            })
+            }
+            if result_truncated:
+                record["result_truncated"] = True
+            results_data.append(record)
         except Exception as _e:
             import traceback
             print(f"CRASH on Q{i+1}: {_e}")
@@ -962,6 +915,107 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
 # ============================================
 # Result comparison & analysis
 # ============================================
+def _columns_match_all(ref_col, mod_col, rtol=0.005):
+    """Return True if every row matches within relative numeric tolerance or stripped text equality."""
+    ref_na = ref_col.isna().to_numpy()
+    mod_na = mod_col.isna().to_numpy()
+    if np.any(ref_na != mod_na):
+        return False
+    valid = ~ref_na
+    if not np.any(valid):
+        return True
+
+    r_vals = ref_col.iloc[valid]
+    m_vals = mod_col.iloc[valid]
+
+    if pd.api.types.is_numeric_dtype(r_vals) and pd.api.types.is_numeric_dtype(m_vals):
+        r_num = r_vals.to_numpy(dtype=float)
+        m_num = m_vals.to_numpy(dtype=float)
+        denom = np.maximum(np.abs(r_num), np.abs(m_num))
+        return bool(np.all(np.where(denom == 0, r_num == m_num, np.abs(r_num - m_num) <= rtol * denom)))
+
+    r_num = pd.to_numeric(r_vals, errors='coerce').to_numpy(dtype=float)
+    m_num = pd.to_numeric(m_vals, errors='coerce').to_numpy(dtype=float)
+    both_num = ~np.isnan(r_num) & ~np.isnan(m_num)
+
+    if np.any(both_num):
+        rn = r_num[both_num]
+        mn = m_num[both_num]
+        denom = np.maximum(np.abs(rn), np.abs(mn))
+        if not bool(np.all(np.where(denom == 0, rn == mn, np.abs(rn - mn) <= rtol * denom))):
+            return False
+
+    non_num = ~both_num
+    if np.any(non_num):
+        r_str = r_vals.iloc[non_num].astype(str).str.strip().to_numpy()
+        m_str = m_vals.iloc[non_num].astype(str).str.strip().to_numpy()
+        if not bool(np.all(r_str == m_str)):
+            return False
+
+    return True
+
+
+def _compare_dataframes(ref_df, mod_df, rtol=0.005):
+    """Compare two DataFrames strictly: all rows and exact column count must match."""
+    if len(ref_df) == 0 and len(mod_df) == 0:
+        return 'exact'
+
+    if len(ref_df) != len(mod_df):
+        return 'row_mismatch'
+
+    n_ref_cols = len(ref_df.columns)
+    n_mod_cols = len(mod_df.columns)
+    if n_mod_cols < n_ref_cols:
+        return 'mismatch'
+
+    def _try_match(rs, ms):
+        used = set()
+        found = 0
+        for rc in rs.columns:
+            for mc in ms.columns:
+                if mc in used:
+                    continue
+                if _columns_match_all(rs[rc], ms[mc], rtol):
+                    used.add(mc)
+                    found += 1
+                    break
+        return found
+
+    ref_sorted = ref_df.sort_values(by=list(ref_df.columns)).reset_index(drop=True)
+    mod_sorted = mod_df.sort_values(by=list(mod_df.columns)).reset_index(drop=True)
+
+    if _try_match(ref_sorted, mod_sorted) == n_ref_cols:
+        return 'superset' if n_mod_cols > n_ref_cols else 'exact'
+
+    # Fallback: re-sort by matched string columns to handle column-order swaps
+    ref_str_cols = [c for c in ref_df.columns
+                    if ref_df[c].dtype == 'object' or pd.api.types.is_string_dtype(ref_df[c])]
+    if ref_str_cols:
+        str_col_mapping = {}
+        for rc in ref_str_cols:
+            ref_vals = set(ref_df[rc].dropna().astype(str))
+            for mc in mod_df.columns:
+                if mc in str_col_mapping.values():
+                    continue
+                mod_vals = set(mod_df[mc].dropna().astype(str))
+                if len(ref_vals & mod_vals) >= len(ref_vals) * 0.8:
+                    str_col_mapping[rc] = mc
+                    break
+
+        if str_col_mapping:
+            ref_sort_cols = list(str_col_mapping.keys())
+            mod_sort_cols = [str_col_mapping[c] for c in ref_sort_cols]
+            try:
+                ref_sorted2 = ref_df.sort_values(by=ref_sort_cols).reset_index(drop=True)
+                mod_sorted2 = mod_df.sort_values(by=mod_sort_cols).reset_index(drop=True)
+                if _try_match(ref_sorted2, mod_sorted2) == n_ref_cols:
+                    return 'superset' if n_mod_cols > n_ref_cols else 'exact'
+            except Exception:
+                pass
+
+    return 'mismatch'
+
+
 def compare_query_results(ref_sql, model_sql, connection, rtol=0.005):
     """Compare two SQL query results by re-executing them and matching columns by value similarity."""
     try:
@@ -972,111 +1026,7 @@ def compare_query_results(ref_sql, model_sql, connection, rtol=0.005):
         model_df = connection.execute(model_sql).fetchdf()
     except Exception:
         return 'error'
-
-    if len(ref_df) == 0 and len(model_df) == 0:
-        return 'exact'
-
-    if len(ref_df) != len(model_df):
-        return 'row_mismatch'
-
-    n_rows = len(ref_df)
-    n_ref_cols = len(ref_df.columns)
-    n_mod_cols = len(model_df.columns)
-
-    ref_sorted = ref_df.sort_values(by=list(ref_df.columns)).reset_index(drop=True)
-    model_sorted = model_df.sort_values(by=list(model_df.columns)).reset_index(drop=True)
-
-    def columns_match(ref_col, mod_col, rtol):
-        matches = 0
-        for rv, mv in zip(ref_col, mod_col):
-            if pd.isna(rv) and pd.isna(mv):
-                matches += 1
-                continue
-            if pd.isna(rv) or pd.isna(mv):
-                continue
-            try:
-                rv_f = float(rv)
-                mv_f = float(mv)
-                denom = max(abs(rv_f), abs(mv_f))
-                if denom == 0:
-                    if rv_f == mv_f:
-                        matches += 1
-                elif abs(rv_f - mv_f) / denom <= rtol:
-                    matches += 1
-                continue
-            except (ValueError, TypeError):
-                pass
-            if str(rv).strip() == str(mv).strip():
-                matches += 1
-        return matches / max(n_rows, 1)
-
-    used_mod_cols = set()
-    matched_ref_cols = 0
-
-    for ref_col_name in ref_sorted.columns:
-        best_score = 0
-        best_mod_col = None
-        for mod_col_name in model_sorted.columns:
-            if mod_col_name in used_mod_cols:
-                continue
-            score = columns_match(ref_sorted[ref_col_name], model_sorted[mod_col_name], rtol)
-            if score > best_score:
-                best_score = score
-                best_mod_col = mod_col_name
-        if best_score == 1.0 and best_mod_col is not None:
-            used_mod_cols.add(best_mod_col)
-            matched_ref_cols += 1
-
-    if matched_ref_cols == n_ref_cols:
-        if n_mod_cols > n_ref_cols:
-            return 'superset'
-        return 'exact'
-
-    ref_str_cols = [c for c in ref_sorted.columns if ref_sorted[c].dtype == 'object']
-    if ref_str_cols:
-        str_col_mapping = {}
-        for rc in ref_str_cols:
-            ref_vals = set(ref_sorted[rc].dropna().astype(str))
-            for mc in model_sorted.columns:
-                if mc in str_col_mapping.values():
-                    continue
-                mod_vals = set(model_sorted[mc].dropna().astype(str))
-                if len(ref_vals & mod_vals) >= len(ref_vals) * 0.8:
-                    str_col_mapping[rc] = mc
-                    break
-
-        if str_col_mapping:
-            ref_sort_cols = list(str_col_mapping.keys())
-            mod_sort_cols = [str_col_mapping[c] for c in ref_sort_cols]
-
-            try:
-                ref_sorted2 = ref_df.sort_values(by=ref_sort_cols).reset_index(drop=True)
-                model_sorted2 = model_df.sort_values(by=mod_sort_cols).reset_index(drop=True)
-
-                used_mod_cols2 = set()
-                matched_ref_cols2 = 0
-                for ref_col_name in ref_sorted2.columns:
-                    best_score = 0
-                    best_mod_col = None
-                    for mod_col_name in model_sorted2.columns:
-                        if mod_col_name in used_mod_cols2:
-                            continue
-                        score = columns_match(ref_sorted2[ref_col_name], model_sorted2[mod_col_name], rtol)
-                        if score > best_score:
-                            best_score = score
-                            best_mod_col = mod_col_name
-                    if best_score >= 0.95 and best_mod_col is not None:
-                        used_mod_cols2.add(best_mod_col)
-                        matched_ref_cols2 += 1
-
-                if matched_ref_cols2 == n_ref_cols:
-                    if n_mod_cols > n_ref_cols:
-                        return 'superset'
-                    return 'exact'
-            except Exception:
-                pass
-
-    return 'mismatch'
+    return _compare_dataframes(ref_df, model_df, rtol=rtol)
 
 
 def display_side_by_side(nbr, model1, model2):
@@ -1233,91 +1183,16 @@ def analyze_results():
     return comparison_table
 
 
-def _compare_stored_results(ref_result, model_result, rtol=0.005):
+def _compare_stored_results(ref_result, model_result, rtol=0.005, *, result_truncated=False):
     """Compare two stored result lists (from JSON logs) without re-executing SQL."""
+    if result_truncated:
+        return 'row_mismatch'
     try:
         ref_df = pd.DataFrame(ref_result) if ref_result else pd.DataFrame()
         mod_df = pd.DataFrame(model_result) if model_result else pd.DataFrame()
     except Exception:
         return 'error'
-
-    if len(ref_df) == 0 and len(mod_df) == 0:
-        return 'exact'
-
-    if len(ref_df) != len(mod_df):
-        return 'row_mismatch'
-
-    n_rows = len(ref_df)
-    n_ref_cols = len(ref_df.columns)
-
-    ref_sorted = ref_df.sort_values(by=list(ref_df.columns)).reset_index(drop=True)
-    mod_sorted = mod_df.sort_values(by=list(mod_df.columns)).reset_index(drop=True)
-
-    def columns_match(ref_col, mod_col):
-        matches = 0
-        for rv, mv in zip(ref_col, mod_col):
-            if pd.isna(rv) and pd.isna(mv):
-                matches += 1
-                continue
-            if pd.isna(rv) or pd.isna(mv):
-                continue
-            try:
-                rv_f, mv_f = float(rv), float(mv)
-                denom = max(abs(rv_f), abs(mv_f))
-                if denom == 0:
-                    if rv_f == mv_f:
-                        matches += 1
-                elif abs(rv_f - mv_f) / denom <= rtol:
-                    matches += 1
-                continue
-            except (ValueError, TypeError):
-                pass
-            if str(rv).strip() == str(mv).strip():
-                matches += 1
-        return matches / max(n_rows, 1)
-
-    def _try_match(rs, ms):
-        used = set()
-        found = 0
-        for rc in rs.columns:
-            for mc in ms.columns:
-                if mc in used:
-                    continue
-                if columns_match(rs[rc], ms[mc]) == 1.0:
-                    used.add(mc)
-                    found += 1
-                    break
-        return found
-
-    matched = _try_match(ref_sorted, mod_sorted)
-    if matched == n_ref_cols:
-        return 'exact'
-
-    # Fallback: re-sort by matched string columns to handle column-order swaps
-    ref_str_cols = [c for c in ref_df.columns if ref_df[c].dtype == 'object']
-    if ref_str_cols:
-        str_col_mapping = {}
-        for rc in ref_str_cols:
-            ref_vals = set(ref_df[rc].dropna().astype(str))
-            for mc in mod_df.columns:
-                if mc in str_col_mapping.values():
-                    continue
-                mod_vals = set(mod_df[mc].dropna().astype(str))
-                if len(ref_vals & mod_vals) >= len(ref_vals) * 0.8:
-                    str_col_mapping[rc] = mc
-                    break
-        if str_col_mapping:
-            ref_sort_cols = list(str_col_mapping.keys())
-            mod_sort_cols = [str_col_mapping[c] for c in ref_sort_cols]
-            try:
-                ref_sorted2 = ref_df.sort_values(by=ref_sort_cols).reset_index(drop=True)
-                mod_sorted2 = mod_df.sort_values(by=mod_sort_cols).reset_index(drop=True)
-                if _try_match(ref_sorted2, mod_sorted2) == n_ref_cols:
-                    return 'exact'
-            except Exception:
-                pass
-
-    return 'wrong'
+    return _compare_dataframes(ref_df, mod_df, rtol=rtol)
 
 
 def analyze_all_runs(date=None):
@@ -1345,17 +1220,28 @@ def analyze_all_runs(date=None):
             elif r['nbr'] not in ref_map:
                 correct = False
             else:
-                correct = _compare_stored_results(ref_map[r['nbr']], r.get('result', [])) == 'exact'
+                verdict = _compare_stored_results(
+                    ref_map[r['nbr']], r.get('result', []),
+                    result_truncated=bool(r.get('result_truncated')),
+                )
+                correct = verdict == 'exact'
             tps = r.get('tokens_per_s')
-            scores.append({'correct': correct, 'duration_s': r.get('duration_s', 0), 'tokens_per_s': tps, 'completion_tokens': r.get('completion_tokens', 0)})
+            scores.append({
+                'correct': correct,
+                'duration_s': r.get('duration_s', 0),
+                'tokens_per_s': tps,
+                'completion_tokens': r.get('completion_tokens', 0),
+            })
 
         if not scores:
             continue
         n_correct = sum(s['correct'] for s in scores)
         n_total = len(scores)
+        durations = [s['duration_s'] for s in scores]
         tps_values = [s['tokens_per_s'] for s in scores if s['tokens_per_s']]
         sem_model = records[0].get('semantic_model') or 'unmarked'
         sem_model = os.path.splitext(sem_model)[0]
+        cfg = records[0].get('model_config') or {}
         all_summaries.append({
             'model': run_model,
             'timestamp': run_ts,
@@ -1366,27 +1252,211 @@ def analyze_all_runs(date=None):
             'server_errors': sum(len(r['server_errors']) if 'server_errors' in r
                                  else str(r.get('error_details')).startswith('AI Error:') for r in records),
             'accuracy_percent': round(n_correct / max(n_total, 1) * 100, 1),
-            'avg_duration_per_question': round(sum(s['duration_s'] for s in scores) / max(n_total, 1), 2),
+            'avg_duration_per_question': round(sum(durations) / max(n_total, 1), 2),
+            'median_duration_per_question': round(float(np.median(durations)), 2),
+            'max_duration_per_question': round(float(max(durations)), 2),
             'avg_tokens_per_s': round(sum(tps_values) / len(tps_values), 1) if tps_values else None,
             'avg_completion_tokens': round(sum(s['completion_tokens'] for s in scores) / max(n_total, 1), 1),
+            'mtp': bool(cfg.get('spec_type')),
+            'cpu_moe': bool(cfg.get('cpu_moe')),
+            'reasoning': cfg.get('reasoning', cfg.get('reasoning_budget')),
         })
 
     return pd.DataFrame(sorted(all_summaries, key=lambda r: (r['model'], r['timestamp'])))
 
 
+def _pareto_frontier(df):
+    """Return non-dominated (duration, accuracy) points ordered by ascending duration."""
+    if df.empty:
+        return []
+    ordered = df.sort_values(['avg_duration_per_question', 'accuracy_percent'], ascending=[True, False])
+    frontier = []
+    best_acc = -float('inf')
+    for x, y in zip(ordered['avg_duration_per_question'], ordered['accuracy_percent']):
+        if y > best_acc:
+            frontier.append((float(x), float(y)))
+            best_acc = float(y)
+    return frontier
+
+
+def _frontier_step_coords(points, xmax):
+    """Expand frontier points into monotonic step coordinates extending to xmax."""
+    if not points:
+        return [], []
+    xs = [points[0][0]]
+    ys = [points[0][1]]
+    for x, y in points[1:]:
+        xs.extend([x, x])
+        ys.extend([ys[-1], y])
+    if xs[-1] < xmax:
+        xs.append(float(xmax))
+        ys.append(ys[-1])
+    return xs, ys
+
+
+def _step_value_at(points, x):
+    """Evaluate a post-step frontier at x, returning None left of the first point."""
+    val = None
+    for px, py in points:
+        if x >= px:
+            val = py
+        else:
+            break
+    return val
+
+
+def _run_tag_line(row):
+    """Build a short metadata tag line (MTP, MoE, median outlier, tok/s) for a plotted run."""
+    tags = []
+    if bool(row.get('cpu_moe')):
+        tags.append('MoE CPU')
+    if bool(row.get('mtp')):
+        tags.append('MTP')
+    med = row.get('median_duration_per_question')
+    avg = row.get('avg_duration_per_question')
+    if pd.notna(med) and pd.notna(avg) and med > 0 and avg >= 1.8 * med:
+        tags.append(f'med {med:.1f}s')
+    tps = row.get('avg_tokens_per_s')
+    if pd.notna(tps) and tps > 0 and len(tags) < 2:
+        tags.append(f'{tps:.0f} tok/s')
+    return ' · '.join(tags)
+
+
+def _sample_polyline_obstacles(xs, ys, step=0.6):
+    """Sample intermediate points along a polyline so labels avoid crossing frontier lines."""
+    pts = []
+    for (x0, y0), (x1, y1) in zip(zip(xs[:-1], ys[:-1]), zip(xs[1:], ys[1:])):
+        dist = max(abs(x1 - x0) / 1.5, abs(y1 - y0))
+        n = max(int(dist / step), 1)
+        for k in range(n + 1):
+            t = k / n
+            pts.append((x0 + t * (x1 - x0), y0 + t * (y1 - y0)))
+    return pts
+
+
+def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim):
+    """Place direct text annotations cleanly by scoring candidate offsets against obstacles."""
+    x_span = max(xlim[1] - xlim[0], 1e-6)
+    y_span = max(ylim[1] - ylim[0], 1e-6)
+    # Approximate data-unit size of a 2-line label on a 15x8.2 figure
+    placed_boxes = []
+
+    candidates = [
+        (10, 8, 'left', 'bottom'),
+        (10, -10, 'left', 'top'),
+        (-10, 8, 'right', 'bottom'),
+        (-10, -10, 'right', 'top'),
+        (0, 14, 'center', 'bottom'),
+        (0, -14, 'center', 'top'),
+        (16, 0, 'left', 'center'),
+        (-16, 0, 'right', 'center'),
+        (14, 18, 'left', 'bottom'),
+        (-14, 18, 'right', 'bottom'),
+        (14, -18, 'left', 'top'),
+        (-14, -18, 'right', 'top'),
+    ]
+
+    for spec in specs:
+        x, y = spec['xy']
+        lines = spec['text'].splitlines()
+        w = (max(len(line) for line in lines) * 0.42 + 0.8) * (x_span / 45.0)
+        h = (len(lines) * 1.45 + 0.5) * (y_span / 33.0)
+
+        best_choice = None
+        best_score = float('inf')
+
+        for dx_pt, dy_pt, ha, va in candidates:
+            dx = dx_pt * (x_span / 880.0)
+            dy = dy_pt * (y_span / 470.0)
+            tx, ty = x + dx, y + dy
+
+            if ha == 'left':
+                x0, x1 = tx, tx + w
+            elif ha == 'right':
+                x0, x1 = tx - w, tx
+            else:
+                x0, x1 = tx - w / 2, tx + w / 2
+
+            if va == 'bottom':
+                y0, y1 = ty, ty + h
+            elif va == 'top':
+                y0, y1 = ty - h, ty
+            else:
+                y0, y1 = ty - h / 2, ty + h / 2
+
+            score = 0.0
+            # Penalize leaving plot bounds
+            if x0 < xlim[0] + 0.3:
+                score += 100.0 * (xlim[0] + 0.3 - x0)
+            if x1 > xlim[1] - 0.3:
+                score += 100.0 * (x1 - (xlim[1] - 0.3))
+            if y0 < ylim[0] + 0.3:
+                score += 100.0 * (ylim[0] + 0.3 - y0)
+            if y1 > ylim[1] - 0.3:
+                score += 100.0 * (y1 - (ylim[1] - 0.3))
+
+            # Penalize overlapping the green target zone text box (0..5, 90..100)
+            if x0 < 5.2 and x1 > 0.0 and y0 < 99.8 and y1 > 90.2:
+                score += 40.0
+
+            # Penalize covering data points or arrow midpoints
+            pad_x = 0.55 * (x_span / 45.0)
+            pad_y = 0.75 * (y_span / 33.0)
+            for ox, oy in obstacle_xy:
+                if (x0 - pad_x) <= ox <= (x1 + pad_x) and (y0 - pad_y) <= oy <= (y1 + pad_y):
+                    score += 30.0
+
+            # Penalize overlapping already-placed labels
+            for bx0, by0, bx1, by1 in placed_boxes:
+                if x0 < bx1 + 0.4 and x1 > bx0 - 0.4 and y0 < by1 + 0.4 and y1 > by0 - 0.4:
+                    score += 80.0
+
+            # Slight preference for closer, upright placements
+            score += (abs(dx_pt) + abs(dy_pt)) * 0.05
+
+            if score < best_score:
+                best_score = score
+                best_choice = (dx_pt, dy_pt, ha, va, (x0, y0, x1, y1))
+
+        dx_pt, dy_pt, ha, va, box = best_choice
+        placed_boxes.append(box)
+        dist = (dx_pt ** 2 + dy_pt ** 2) ** 0.5
+        arrowprops = dict(arrowstyle='-', color='#94a3b8', lw=0.8, alpha=0.8) if dist > 15 else None
+        ax.annotate(
+            spec['text'],
+            xy=(x, y),
+            xytext=(dx_pt, dy_pt),
+            textcoords='offset points',
+            ha=ha,
+            va=va,
+            fontsize=spec.get('fontsize', 9.5),
+            fontweight=spec.get('fontweight', 'semibold'),
+            color=spec.get('color', '#0f172a'),
+            linespacing=1.18,
+            arrowprops=arrowprops,
+            bbox=dict(boxstyle='round,pad=0.22', facecolor='white', edgecolor='none', alpha=0.82),
+            zorder=7,
+        )
+
+
 def plot_results(comparison_table, models=None, semantic_model=None, *, show=True):
-    """Plot scatter chart of Speed vs Accuracy and save to chart.png.
+    """Plot unified Duration vs Accuracy progress chart and save to chart.png.
 
     Accepts either:
     - a single-row-per-model table (columns: model, accuracy_percent, avg_duration_per_question)
-    - an all-runs table from analyze_all_runs() (half-year rows sharing one time axis)
+    - an all-runs table from analyze_all_runs() (unified H1 -> H2 Pareto frontier with speedup arrows)
 
     Args:
         models: optional list of model names to include
         semantic_model: optional list of semantic model names to include
-        show: open the plot interactively after saving
+        show: open the plot interactively after saving (uses headless Agg backend when False)
+
+    Returns:
+        The created matplotlib Figure, or None if no runs remain after filtering.
     """
-    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+    import matplotlib.lines as mlines
+    import matplotlib.patches as mpatches
 
     if models is not None:
         comparison_table = comparison_table[comparison_table['model'].isin(models)]
@@ -1394,7 +1464,6 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
     if semantic_model is not None:
         sem_col_check = 'semantic_model' if 'semantic_model' in comparison_table.columns else None
         if sem_col_check:
-            import pathlib
             normalized = [pathlib.Path(s).stem if pathlib.Path(s).suffix else s for s in semantic_model]
             comparison_table = comparison_table[comparison_table[sem_col_check].isin(normalized)]
 
@@ -1403,14 +1472,14 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
         comparison_table = comparison_table[
             comparison_table['avg_duration_per_question'].between(0, xmax)
             & comparison_table['accuracy_percent'].between(ymin, 100)
-        ]
+        ].copy()
     if comparison_table.empty:
         print(f"plot_results: no data after filtering to 0-{xmax}s and {ymin}-100% accuracy")
-        return
+        return None
 
     styles = [
         ('#1f77b4', 's'), ('#2e8b57', 'o'), ('#ff8c00', '^'), ('#d62728', 'v'),
-        ('#9467bd', 'P'), ('#8c564b', 'D'), ('#e377c2', 'X'), ('#7f7f7f', '*'),
+        ('#9467bd', 'P'), ('#8c564b', 'D'), ('#e377c2', 'X'), ('#475569', '*'),
         ('#bcbd22', 'p'), ('#17becf', 'h'),
     ]
     unique_models = sorted(comparison_table['model'].unique())
@@ -1425,74 +1494,276 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
     sem_markers = {}
     if len(unique_sem_models) > 1:
         sem_markers = dict(zip(unique_sem_models, ['o', 'D', 's', '^', 'v']))
+
     subtitle = 'NVIDIA RTX A2000 Laptop  |  4 GB VRAM  |  32 GB RAM  |  llama.cpp'
+    if len(unique_sem_models) == 1 and unique_sem_models[0] != 'semantic_model':
+        subtitle += f'  |  {unique_sem_models[0]}'
+
+    if show:
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(15.5, 8.6), layout='constrained')
+    else:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        fig = Figure(figsize=(15.5, 8.6), layout='constrained')
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
+
+    ylim = (ymin - 1.8, 103.5)
+    xlim = (0, xmax)
+
+    # Target zone (shaded + labeled)
+    ax.add_patch(mpatches.Rectangle(
+        (0, 90), 5, 10, transform=ax.transData,
+        facecolor='#10b981', alpha=0.11, edgecolor='#10b981',
+        linewidth=0.8, linestyle=':', zorder=0
+    ))
+    ax.text(
+        2.5, 95.0, 'Target zone\n<5s, ≥90%',
+        ha='center', va='center', fontsize=9.5, fontweight='semibold',
+        color='#047857', alpha=0.85, zorder=1
+    )
+
+    label_specs = []
+    obstacle_xy = []
+    title_prefix = 'Text to SQL'
 
     if has_all_runs:
-        import matplotlib.lines as mlines
-
         dates = pd.to_datetime(comparison_table['timestamp'], format='%Y%m%d_%H%M%S')
-        halves = comparison_table.groupby([dates.dt.year, (dates.dt.month - 1) // 6 + 1])
-        fig, panels = plt.subplots(len(halves), 1, sharex=True, sharey=True, squeeze=False,
-                                   figsize=(16, max(8, 3.6 * len(halves) + 1.8)), layout='constrained')
-        for ax, ((year, half), runs) in zip(panels.flat, halves):
-            ax.set_ylabel(f'H{half} {year}', rotation=0, ha='right', va='center',
-                          fontsize=14, fontweight='bold', labelpad=12)
-            ax.yaxis.set_major_formatter('{x:.0f}%')
-            ax.tick_params(length=0, pad=8, labelsize=12)
-            ax.spines[['top', 'right', 'left']].set_visible(False)
-            ax.spines['bottom'].set_visible(ax is panels[-1, 0])
-            for (model, sem), points in runs.groupby(['model', 'semantic_model']):
-                color, marker = model_styles[model]
-                ax.scatter(points['avg_duration_per_question'], points['accuracy_percent'],
-                           c=color, marker=sem_markers.get(sem, marker),
-                           s=85, alpha=0.8, edgecolors='black', linewidth=1, zorder=3, clip_on=False)
+        comparison_table = comparison_table.assign(
+            _period=list(zip(dates.dt.year, (dates.dt.month - 1) // 6 + 1))
+        )
+        periods = sorted(comparison_table['_period'].unique())
+        latest_period = periods[-1]
+        earlier_periods = periods[:-1]
+        latest_label = f'H{latest_period[1]} {latest_period[0]}'
+        earlier_label = (
+            f'H{earlier_periods[0][1]} {earlier_periods[0][0]}'
+            if len(earlier_periods) == 1
+            else f'Earlier (H{earlier_periods[0][1]} {earlier_periods[0][0]}–H{earlier_periods[-1][1]} {earlier_periods[-1][0]})'
+            if earlier_periods else None
+        )
+        if earlier_label:
+            if len(earlier_periods) == 1 and earlier_periods[0][0] == latest_period[0]:
+                title_prefix = f'Text to SQL (H{earlier_periods[0][1]} → H{latest_period[1]} {latest_period[0]})'
+            else:
+                title_prefix = f'Text to SQL ({earlier_label} → {latest_label})'
+        else:
+            title_prefix = f'Text to SQL ({latest_label})'
 
-        handles = [mlines.Line2D([], [], color=color, marker='o' if sem_markers else marker,
-                                 markeredgecolor='black', alpha=0.8, linestyle='None', label=model)
-                   for model, (color, marker) in model_styles.items()]
+        prev_df = comparison_table[comparison_table['_period'] != latest_period]
+        latest_df = comparison_table[comparison_table['_period'] == latest_period]
+
+        prev_frontier = _pareto_frontier(prev_df)
+        latest_frontier = _pareto_frontier(latest_df)
+
+        # Draw Pareto frontiers and shade improvement wedge where latest dominates earlier
+        if prev_frontier:
+            px, py = _frontier_step_coords(prev_frontier, xmax)
+            ax.plot(px, py, linestyle='--', color='#64748b', linewidth=1.8, alpha=0.8, zorder=2)
+        if latest_frontier:
+            lx, ly = _frontier_step_coords(latest_frontier, xmax)
+            ax.plot(lx, ly, linestyle='-', color='#0f766e', linewidth=2.4, alpha=0.9, zorder=3)
+            obstacle_xy.extend(_sample_polyline_obstacles(lx, ly, step=0.8))
+        if prev_frontier and latest_frontier:
+            grid = sorted({p[0] for p in prev_frontier + latest_frontier} | {float(xmax)})
+            for x0, x1 in zip(grid[:-1], grid[1:]):
+                mid = (x0 + x1) / 2.0
+                ly_v = _step_value_at(latest_frontier, mid)
+                py_v = _step_value_at(prev_frontier, mid)
+                if ly_v is not None and py_v is not None and ly_v > py_v:
+                    ax.fill_between([x0, x1], [py_v, py_v], [ly_v, ly_v],
+                                    facecolor='#0f766e', alpha=0.07, zorder=1)
+
+        # Plot earlier runs (muted translucent fill, colored outline)
+        for (model, sem), points in prev_df.groupby(['model', 'semantic_model']):
+            color, marker = model_styles[model]
+            ax.scatter(
+                points['avg_duration_per_question'], points['accuracy_percent'],
+                facecolors=[to_rgba(color, 0.18)], edgecolors=[to_rgba(color, 0.85)],
+                marker=sem_markers.get(sem, marker),
+                s=85, linewidth=1.6, zorder=4, clip_on=False
+            )
+            obstacle_xy.extend(zip(points['avg_duration_per_question'], points['accuracy_percent']))
+
+        # Plot latest runs (bold solid fill, dark outline)
+        for (model, sem), points in latest_df.groupby(['model', 'semantic_model']):
+            color, marker = model_styles[model]
+            ax.scatter(
+                points['avg_duration_per_question'], points['accuracy_percent'],
+                facecolors=[to_rgba(color, 0.92)], edgecolors='#111111',
+                marker=sem_markers.get(sem, marker),
+                s=145, linewidth=1.3, zorder=6, clip_on=False
+            )
+            obstacle_xy.extend(zip(points['avg_duration_per_question'], points['accuracy_percent']))
+
+        # Same-model improvement arrows (earlier mean -> latest mean)
+        common_models = sorted(set(prev_df['model']) & set(latest_df['model']))
+        for model in common_models:
+            color, _ = model_styles[model]
+            p_sub = prev_df[prev_df['model'] == model]
+            l_sub = latest_df[latest_df['model'] == model]
+            px_m = float(p_sub['avg_duration_per_question'].mean())
+            py_m = float(p_sub['accuracy_percent'].mean())
+            lx_m = float(l_sub['avg_duration_per_question'].mean())
+            ly_m = float(l_sub['accuracy_percent'].mean())
+            if abs(px_m - lx_m) < 0.4 and abs(py_m - ly_m) < 0.4:
+                continue
+            if len(p_sub) > 1:
+                ax.scatter(
+                    [px_m], [py_m], facecolors='white', edgecolors=color,
+                    marker='o', s=32, linewidth=1.5, alpha=0.9, zorder=5
+                )
+            # For right-to-left arrows (lx < px), rad > 0 bows upward and rad < 0 bows downward
+            rad = 0.12 if ly_m >= 95 else -0.14
+            ax.annotate(
+                '',
+                xy=(lx_m, ly_m),
+                xytext=(px_m, py_m),
+                arrowprops=dict(
+                    arrowstyle='-|>,head_length=0.65,head_width=0.35',
+                    color=color, lw=2.0, alpha=0.88,
+                    connectionstyle=f'arc3,rad={rad}',
+                    shrinkA=5, shrinkB=11,
+                ),
+                zorder=5,
+            )
+            if lx_m > 0 and px_m / lx_m >= 1.15:
+                speedup = px_m / lx_m
+                added_mtp = (
+                    'mtp' in l_sub.columns and bool(l_sub['mtp'].any())
+                    and ('mtp' not in p_sub.columns or not bool(p_sub['mtp'].any()))
+                )
+                callout = f'{speedup:.1f}× faster' + (' (MTP)' if added_mtp else '')
+                # Quadratic Bezier midpoint sits at midpoint + 0.5 * perp_offset
+                dx, dy = lx_m - px_m, ly_m - py_m
+                # Convert approximate perpendicular arc apex into data coords
+                x_scale, y_scale = 45.0, 35.0
+                ux, uy = dx / x_scale, dy / y_scale
+                # Right-hand normal of (ux, uy) is (uy, -ux); rad>0 bows toward right-hand normal
+                arc_x = (px_m + lx_m) / 2.0 + 0.5 * rad * uy * x_scale
+                arc_y = (py_m + ly_m) / 2.0 - 0.5 * rad * ux * y_scale
+                arc_y = max(ylim[0] + 1.5, min(ylim[1] - 1.2, arc_y))
+                obstacle_xy.append((arc_x, arc_y))
+                ax.text(
+                    arc_x, arc_y, callout,
+                    ha='center', va='center', fontsize=9, fontweight='bold',
+                    color=color,
+                    bbox=dict(boxstyle='round,pad=0.25', facecolor='white',
+                              edgecolor=to_rgba(color, 0.55), linewidth=1.0, alpha=0.96),
+                    zorder=8,
+                )
+
+        # Direct labels for latest-period models (label best run per model)
+        for model, grp in latest_df.groupby('model'):
+            best_row = grp.sort_values(['accuracy_percent', 'avg_duration_per_question'],
+                                       ascending=[False, True]).iloc[0]
+            tag = _run_tag_line(best_row)
+            text = f"{model}\n{tag}" if tag else model
+            label_specs.append({
+                'xy': (float(best_row['avg_duration_per_question']), float(best_row['accuracy_percent'])),
+                'text': text,
+                'fontsize': 9.2,
+                'fontweight': 'semibold',
+                'color': '#0f172a',
+            })
+
+        # Label any earlier-only model on the earlier Pareto frontier for clear context
+        prev_frontier_set = set(prev_frontier)
+        for model in sorted(set(prev_df['model']) - set(latest_df['model'])):
+            grp = prev_df[prev_df['model'] == model]
+            best_row = grp.sort_values(['accuracy_percent', 'avg_duration_per_question'],
+                                       ascending=[False, True]).iloc[0]
+            xy = (float(best_row['avg_duration_per_question']), float(best_row['accuracy_percent']))
+            if xy in prev_frontier_set:
+                label_specs.append({
+                    'xy': xy,
+                    'text': f"{model} ({earlier_label})",
+                    'fontsize': 8.5,
+                    'fontweight': 'normal',
+                    'color': '#475569',
+                })
+
+        _place_non_overlapping_labels(ax, label_specs, obstacle_xy, xlim, ylim)
+
+        # Legend combining period/frontier cues and model identity
+        handles = []
+        if earlier_label:
+            handles.append(mlines.Line2D(
+                [], [], marker='o', markersize=7.5, linestyle='None',
+                markerfacecolor=to_rgba('#64748b', 0.18), markeredgecolor='#64748b',
+                markeredgewidth=1.6, label=f'{earlier_label} run'
+            ))
+            handles.append(mlines.Line2D(
+                [], [], color='#64748b', linestyle='--', linewidth=1.8,
+                label=f'{earlier_label} frontier'
+            ))
+        handles.append(mlines.Line2D(
+            [], [], marker='o', markersize=8.5, linestyle='None',
+            markerfacecolor='#0f766e', markeredgecolor='#111111',
+            markeredgewidth=1.2, label=f'{latest_label} run'
+        ))
+        handles.append(mlines.Line2D(
+            [], [], color='#0f766e', linestyle='-', linewidth=2.4,
+            label=f'{latest_label} frontier'
+        ))
+        for model, (color, marker) in model_styles.items():
+            handles.append(mlines.Line2D(
+                [], [], color=color, marker='o' if sem_markers else marker,
+                markeredgecolor='#111111', markersize=8, alpha=0.92,
+                linestyle='None', label=model
+            ))
         if len(unique_sem_models) > 1:
-            handles.extend(mlines.Line2D([], [], color='grey', marker=sem_markers.get(sem, 'o'),
-                                         linestyle='None', label=sem) for sem in unique_sem_models)
-        elif unique_sem_models[0] != 'semantic_model':
-            subtitle += f'  |  {unique_sem_models[0]}'
-        fig.legend(handles=handles, loc='outside lower center', ncols=min(len(handles), 7),
-                   fontsize=12, markerscale=1.4, frameon=False, handletextpad=0.3, columnspacing=1.2)
+            handles.extend(mlines.Line2D(
+                [], [], color='grey', marker=sem_markers.get(sem, 'o'),
+                linestyle='None', label=sem
+            ) for sem in unique_sem_models)
+
+        fig.legend(
+            handles=handles, loc='outside lower center', ncols=min(len(handles), 6),
+            fontsize=10.5, frameon=False, handletextpad=0.45, columnspacing=1.3
+        )
         n_label = f'{len(unique_models)} models, {len(comparison_table)} runs'
     else:
-        fig, ax = plt.subplots(figsize=(16, 9), layout='constrained')
-        ax.set_ylabel('Accuracy (%)', fontsize=14, fontweight='bold')
-        ax.tick_params(labelsize=12)
-        models = comparison_table['model'].tolist()
-        accuracy = comparison_table['accuracy_percent'].tolist()
-        avg_time = comparison_table['avg_duration_per_question'].tolist()
-        for model, x, y, sem in zip(models, avg_time, accuracy, comparison_table['semantic_model']):
+        for _, row in comparison_table.iterrows():
+            model = row['model']
+            x = float(row['avg_duration_per_question'])
+            y = float(row['accuracy_percent'])
+            sem = row['semantic_model']
             color, marker = model_styles[model]
-            ax.scatter(x, y, c=color, marker=sem_markers.get(sem, marker), s=70, alpha=0.7, edgecolors='black', linewidth=2, clip_on=False)
-            ax.annotate(model, (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
-        n_label = f'{len(models)} models'
+            ax.scatter(
+                x, y, facecolors=[to_rgba(color, 0.88)], edgecolors='#111111',
+                marker=sem_markers.get(sem, marker), s=130, linewidth=1.3, zorder=5, clip_on=False
+            )
+            obstacle_xy.append((x, y))
+            label_specs.append({'xy': (x, y), 'text': model, 'fontsize': 9.5, 'color': '#0f172a'})
+        _place_non_overlapping_labels(ax, label_specs, obstacle_xy, xlim, ylim)
+        n_label = f'{len(comparison_table)} models'
 
-    fig.suptitle(f'Text to SQL: Duration vs Accuracy ({n_label})', fontsize=19, fontweight='bold')
-    fig.axes[0].set_title(subtitle, fontsize=12, color='#505050', pad=14)
-    bottom = fig.axes[-1]
-    bottom.set_xlabel('Avg seconds per question (lower is better)', fontsize=14, fontweight='bold')
-    bottom.set_xlim(0, xmax)
-    bottom.set_ylim(ymin, 100)
-    bottom.set_xticks(range(0, xmax + 1, 5))
-    bottom.set_yticks(range(ymin, 101, 5))
-    for ax in fig.axes:
-        ax.grid(True, alpha=0.3)
-        ax.add_patch(plt.matplotlib.patches.Rectangle(
-            (0, 90), 5, 10, transform=ax.transData,
-            facecolor='#00cc44', alpha=0.12, zorder=0
-        ))
+    # Axes styling
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_xticks(range(0, xmax + 1, 5))
+    yticks = list(range(ymin, 101, 5))
+    ax.set_yticks(yticks)
+    ax.set_yticklabels([f'{y}%' for y in yticks])
+
+    ax.set_xlabel('Avg seconds per question (lower is better)', fontsize=13, fontweight='bold', labelpad=8)
+    ax.set_ylabel('Exact-match accuracy (higher is better)', fontsize=13, fontweight='bold', labelpad=8)
+    ax.tick_params(length=0, pad=8, labelsize=11.5)
+    ax.spines[['top', 'right']].set_visible(False)
+    ax.spines[['left', 'bottom']].set_color('#cbd5e1')
+    ax.grid(True, alpha=0.35, color='#cbd5e1', zorder=0)
+
+    fig.suptitle(f'{title_prefix}: Duration vs Accuracy ({n_label})', fontsize=17.5, fontweight='bold')
+    ax.set_title(subtitle, fontsize=11.5, color='#475569', pad=12)
 
     chart_path = os.path.join(output_dir, 'chart.png')
     fig.savefig(chart_path, dpi=150, bbox_inches='tight')
     print(f'Chart saved to {chart_path}')
     if show:
         plt.show()
-    else:
-        plt.close(fig)
+    return fig
 
 
 def plot_model_history(all_runs, model_name):
@@ -1548,7 +1819,7 @@ def plot_model_history(all_runs, model_name):
     ax.set_xlabel('Avg Duration (seconds) - lower is better', fontsize=12, fontweight='bold')
     ax.set_ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
     llama_version = _llama_version()
-    ax.set_title(f'{model_name} — History ({n} runs)\n(NVIDIA RTX 2000 Mobile, 4GB VRAM, llama.cpp {llama_version})',
+    ax.set_title(f'{model_name} — History ({n} runs)\n(NVIDIA RTX A2000 Laptop, 4 GB VRAM, llama.cpp {llama_version})',
                  fontsize=13, fontweight='bold')
     ax.set_xlim(0, 60)
     ax.set_ylim(0, 100)
@@ -1646,7 +1917,7 @@ def plot_tokens_per_s(comparison_table):
     plt.xlabel('Avg Tokens/s - higher is better', fontsize=12, fontweight='bold')
     plt.ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
     llama_version = _llama_version()
-    plt.title(f'Text to SQL: Tokens/s vs Accuracy ({n_label})\n(NVIDIA RTX 2000 Mobile, 4GB VRAM, 32GB RAM, llama.cpp {llama_version})', fontsize=14, fontweight='bold')
+    plt.title(f'Text to SQL: Tokens/s vs Accuracy ({n_label})\n(NVIDIA RTX A2000 Laptop, 4 GB VRAM, 32 GB RAM, llama.cpp {llama_version})', fontsize=14, fontweight='bold')
     plt.grid(True, alpha=0.3)
     plt.xlim(0, max(all_tps) * 1.1 if all_tps and max(all_tps) > 0 else 10)
     plt.ylim(0, 105)
@@ -1694,7 +1965,8 @@ def show_wrong_answers(model_name=None):
     for r in model_records:
         ref = ref_map.get(r['nbr'], [])
         got = r.get('result', [])
-        status = _compare_stored_results(ref, got)
+        truncated = bool(r.get('result_truncated'))
+        status = _compare_stored_results(ref, got, result_truncated=truncated)
         if status == 'exact':
             continue
 
@@ -1710,8 +1982,11 @@ def show_wrong_answers(model_name=None):
         print()
         print(f'Expected ({len(ref_df)} rows):')
         print(ref_df.head(10).to_string(index=False))
-        print(f'Got ({len(got_df)} rows):')
-        print(got_df.head(10).to_string(index=False))
+        if truncated:
+            print(f"Got ({r.get('result_count', 0):,} rows — omitted from log):")
+        else:
+            print(f'Got ({len(got_df)} rows):')
+            print(got_df.head(10).to_string(index=False))
         print()
 
     if wrong_count == 0:

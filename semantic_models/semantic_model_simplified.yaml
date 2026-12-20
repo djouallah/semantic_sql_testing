@@ -92,8 +92,9 @@ semantic_model:
         customer_sk in v_transactions can be NULL — use LEFT JOIN to customer.
 
         === Pure Dimension Queries ===
-        For questions that only list dimension values (no measures), query dim tables directly:
-          SELECT s_store_name FROM store ORDER BY s_store_name
+        For questions that only list dimension values (no measures), query dim tables directly
+        (use DISTINCT when listing unique names, since store can have multiple SCD rows per store name):
+          SELECT DISTINCT s_store_name FROM store ORDER BY s_store_name
           SELECT DISTINCT i_category FROM item WHERE i_category IS NOT NULL ORDER BY i_category
 
         === VERIFIED QUERY PATTERNS ===

@@ -4,9 +4,9 @@ A benchmark for general-purpose small language models (SLMs) generating DuckDB S
 
 ## Results
 
-![Text to SQL: Duration vs Accuracy](chart.png)
+![Text to SQL: H1 2026 to H2 2026 Duration vs Accuracy](chart.png)
 
-Each marker represents one benchmark run using the simplified OSI model since April 13, 2026. Each model has the same color and shape in both half-year rows and the shared legend. Repeated runs are plotted separately, not averaged. The chart shows and counts only runs averaging up to 45 seconds per question with at least 75% accuracy. Runs outside this window remain in the logs and terminal summary. Faster, more accurate runs appear toward the top left of each row.
+Each marker represents one benchmark run using the simplified OSI model since April 13, 2026. Earlier half-year runs (H1 2026) appear as translucent markers with a dashed Pareto frontier; latest runs (H2 2026) appear as bold solid markers with a solid Pareto frontier, direct labels (noting MTP, CPU MoE, throughput, or median latency when outliers skew the mean), and speedup arrows linking models tested in both periods. Repeated runs are plotted separately, not averaged. The chart shows and counts only runs averaging up to 45 seconds per question with at least 75% exact-match accuracy; runs outside this window remain in the logs and terminal summary. Faster, more accurate runs appear toward the top left.
 
 ## How It Works
 
