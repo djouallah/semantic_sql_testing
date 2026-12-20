@@ -23,21 +23,24 @@
       "description": "Qwen3-4B-Instruct-2507 (4-bit) - Qwen recommended params, full GPU"
     },
     "qwen3.5-4b": {
-      "model_path": "models/Qwen3.5-4B-Q4_K_M.gguf",
-      "hf_repo": "unsloth/Qwen3.5-4B-GGUF",
-      "context_size": 8192 ,
+      "model_path": "models/mtp/Qwen3.5-4B-Q4_K_M.gguf",
+      "hf_repo": "unsloth/Qwen3.5-4B-MTP-GGUF",
+      "context_size": 8192,
       "gpu_layers": 99,
-      "reasoning": "on",
+      "parallel": 1,
+      "spec_type": "draft-mtp",
+      "spec_draft_n_max": 2,
+      "reasoning": "off",
       "flash_attn": "on",
-      "fit": true,
+      "fit": "off",
       "batch_size": 2048,
-      "temp": 0.6,
-      "top_p": 0.95,
+      "temp": 0.7,
+      "top_p": 0.8,
       "top_k": 20,
       "min_p": 0.0,
       "repeat_penalty": 1.0,
       "presence_penalty": 1.5,
-      "description": "Qwen3.5-4B (4-bit)"
+      "description": "Qwen3.5-4B (4-bit Q4_K_M, MTP, reasoning off)"
     },
     "gemma4-e4b": {
       "model_path": "models/gemma-4-E4B-it-Q4_K_M.gguf",

@@ -56,8 +56,11 @@ To benchmark one or more models, pass their IDs from [models_config.json](models
 
 ```powershell
 python slm_benchmark.py qwen3-4b-instruct-2507
+python slm_benchmark.py qwen3.5-4b
 python slm_benchmark.py --update qwen3-4b-instruct-2507 lfm3-1.7b
 ```
+
+The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp --spec-draft-n-max 2` (tested on llama.cpp b13526). Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
 
 Models run one at a time with a 60-second cooldown between them. Each run asks all 20 questions, saves a JSON log, stops the server and prints missed answers. The chart includes all eligible saved runs, not just the models on the command line. Missing weights download on demand. Relative model paths resolve beside `models_config.json`.
 

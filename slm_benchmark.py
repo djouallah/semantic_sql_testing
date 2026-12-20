@@ -378,7 +378,8 @@ def start_server(model_name):
         for pattern, device in selected_config['override_tensors']:
             cmd.extend(['--override-tensor', f'{pattern}={device}'])
 
-    for param, flag in [('temp', '--temp'), ('top_p', '--top-p'), ('top_k', '--top-k'),
+    for param, flag in [('spec_type', '--spec-type'), ('spec_draft_n_max', '--spec-draft-n-max'),
+                         ('temp', '--temp'), ('top_p', '--top-p'), ('top_k', '--top-k'),
                          ('min_p', '--min-p'), ('repeat_penalty', '--repeat-penalty'),
                          ('presence_penalty', '--presence-penalty')]:
         if param in selected_config:
