@@ -1,5 +1,6 @@
-"""SLM SQL Benchmark - Core functions for testing Small Language Models on SQL generation."""
+"""Benchmark small language models on SQL generation or chart saved runs."""
 
+import argparse
 import subprocess
 import socket
 import os
@@ -19,7 +20,6 @@ import pandas as pd
 import numpy as np
 import psutil
 import yaml
-from IPython.display import display
 
 # ============================================
 # Module-level state (set by init())
@@ -31,7 +31,7 @@ last_tested_model = None
 llama_server_process = None
 
 # ============================================
-# Config defaults (overridden from notebook)
+# Config defaults
 # ============================================
 LLAMA_CPP_ENDPOINT      = "http://127.0.0.1:8080/v1/chat/completions"
 TIMEOUT_SECONDS         = None
@@ -58,8 +58,8 @@ def configure(**kwargs):
             raise ValueError(f"Unknown config key: {key}")
 
 
-def load_config(path=PROJECT_DIR / 'models_config.json'):
-    """Load MODEL_CONFIGS and settings from a JSON config file."""
+def load_config(path=PROJECT_DIR / 'models_config.json', *, initialize=True):
+    """Load model settings and optionally open the benchmark database."""
     with open(path, 'r', encoding='utf-8') as f:
         cfg = json.load(f)
     global MODEL_CONFIGS
@@ -69,7 +69,8 @@ def load_config(path=PROJECT_DIR / 'models_config.json'):
     for key, value in cfg.get('settings', {}).items():
         configure(**{key: value})
     print(f"Loaded {len(MODEL_CONFIGS)} model(s) from {path}")
-    init()
+    if initialize:
+        init()
 
 
 def _create_views(c):
@@ -873,7 +874,7 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
                             print(f"Revised SQL failed ({revised_error}), keeping original result.")
 
                 if current_result is not None:
-                    display(current_result)
+                    print(current_result)
                     query_result_data_json = current_result.to_dict('records')
                     error_details = None
                     result_row_count = len(current_result)
@@ -925,16 +926,11 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
     output_filename = f"{timestamp}_{sanitized_model}.json"
     output_path = os.path.join(log_dir, output_filename)
 
-    try:
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(results_data, f, indent=4)
-            f.flush()
-            os.fsync(f.fileno())
-        return f"Successfully processed {len(questions_list)} questions. Results saved to {output_path}"
-    except IOError as e:
-        return f"Error saving results to {output_path}: {e}"
-    except Exception as e:
-        return f"An unexpected error occurred during file saving: {e}"
+    with open(output_path, 'w', encoding='utf-8') as f:
+        json.dump(results_data, f, indent=4)
+        f.flush()
+        os.fsync(f.fileno())
+    return f"Successfully processed {len(questions_list)} questions. Results saved to {output_path}"
 
 
 # ============================================
@@ -1067,7 +1063,7 @@ def display_side_by_side(nbr, model1, model2):
         df1 = con.sql(sql_query1).df()
         df2 = con.sql(sql_query2).df()
         side_by_side = pd.concat([df1, df2], axis=1, keys=[model1, model2])
-        display(side_by_side)
+        print(side_by_side)
         print(f"{model1} SQL Query:")
         print("--------------------")
         print(sql_query1)
@@ -1195,7 +1191,7 @@ def analyze_results():
         pivot.index.name = 'Q#'
         pivot.insert(0, 'question', pivot.index.map(lambda n: q_map.get(n, '')[:55]))
         print("\nPer-question validation:")
-        display(pivot)
+        print(pivot.to_string())
 
     if all_summaries:
         comparison_table = pd.DataFrame(all_summaries)
@@ -1207,7 +1203,7 @@ def analyze_results():
         ])
 
     print("\nSummary:")
-    display(comparison_table)
+    print(comparison_table.to_string(index=False))
     return comparison_table
 
 
@@ -1352,16 +1348,17 @@ def analyze_all_runs(date=None):
     return pd.DataFrame(sorted(all_summaries, key=lambda r: (r['model'], r['timestamp'])))
 
 
-def plot_results(comparison_table, models=None, semantic_model=None):
+def plot_results(comparison_table, models=None, semantic_model=None, *, show=True):
     """Plot scatter chart of Speed vs Accuracy and save to chart.png.
 
     Accepts either:
     - a single-row-per-model table (columns: model, accuracy_percent, avg_duration_per_question)
-    - an all-runs table from analyze_all_runs() (adds a 'timestamp' column)
+    - an all-runs table from analyze_all_runs() (half-year rows sharing one time axis)
 
     Args:
         models: optional list of model names to include
         semantic_model: optional list of semantic model names to include
+        show: open the plot interactively after saving
     """
     import matplotlib.pyplot as plt
 
@@ -1382,69 +1379,81 @@ def plot_results(comparison_table, models=None, semantic_model=None):
     base_colors = ['#1f77b4', '#2e8b57', '#ff8c00', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf']
     has_all_runs = 'timestamp' in comparison_table.columns
 
-    sem_col = 'semantic_model' if 'semantic_model' in comparison_table.columns else None
-    unique_sem_models = sorted(comparison_table[sem_col].fillna('semantic_model').unique()) if sem_col else ['semantic_model']
+    if 'semantic_model' not in comparison_table.columns:
+        comparison_table = comparison_table.assign(semantic_model='semantic_model')
+    else:
+        comparison_table = comparison_table.fillna({'semantic_model': 'semantic_model'})
+    unique_sem_models = sorted(comparison_table['semantic_model'].unique())
     sem_markers = {s: m for s, m in zip(unique_sem_models, ['o', 'D', 's', '^', 'v'])}
-
-    plt.figure(figsize=(12, 7))
+    subtitle = 'NVIDIA RTX A2000 Laptop  |  4 GB VRAM  |  32 GB RAM  |  llama.cpp'
 
     if has_all_runs:
+        import matplotlib.lines as mlines
+
+        dates = pd.to_datetime(comparison_table['timestamp'], format='%Y%m%d_%H%M%S')
+        halves = comparison_table.groupby([dates.dt.year, (dates.dt.month - 1) // 6 + 1])
+        fig, panels = plt.subplots(len(halves), 1, sharex=True, sharey=True, squeeze=False,
+                                   figsize=(12, max(6, 2.8 * len(halves) + 1.5)), layout='constrained')
         unique_models = sorted(comparison_table['model'].unique())
         model_color = {m: base_colors[i % len(base_colors)] for i, m in enumerate(unique_models)}
 
-        for model in unique_models:
-            mdf = comparison_table[comparison_table['model'] == model].sort_values('timestamp')
-            for sem, sdf in mdf.groupby(sem_col if sem_col else lambda x: 'semantic_model'):
-                sem = sem or 'semantic_model'
-                plt.scatter(sdf['avg_duration_per_question'], sdf['accuracy_percent'],
-                            c=model_color[model], marker=sem_markers.get(sem, 'o'),
-                            s=40, alpha=0.7, edgecolors='black', linewidth=1.5, zorder=3)
-            plt.scatter([], [], c=model_color[model], s=40, label=model)
+        for ax, ((year, half), runs) in zip(panels.flat, halves):
+            ax.set_ylabel(f'H{half} {year}', rotation=0, ha='right', va='center',
+                          fontsize=11, fontweight='bold', labelpad=12)
+            ax.yaxis.set_major_formatter('{x:.0f}%')
+            ax.tick_params(length=0, pad=6)
+            ax.spines[['top', 'right', 'left']].set_visible(False)
+            ax.spines['bottom'].set_visible(ax is panels[-1, 0])
+            for (model, sem), points in runs.groupby(['model', 'semantic_model']):
+                ax.scatter(points['avg_duration_per_question'], points['accuracy_percent'],
+                           c=model_color[model], marker=sem_markers.get(sem, 'o'),
+                           s=50, alpha=0.8, edgecolors='black', linewidth=1, zorder=3)
 
-        # Legend: models (color)
-        model_legend = plt.legend(loc='lower right', fontsize=10, title='Model')
-        plt.gca().add_artist(model_legend)
-        # Legend: semantic model (shape)
-        import matplotlib.lines as mlines
-        sem_handles = [mlines.Line2D([], [], color='grey', marker=sem_markers[s], linestyle='None', markersize=6, label=s) for s in unique_sem_models]
-        plt.legend(handles=sem_handles, loc='lower left', fontsize=9, title='Semantic model')
-
+        handles = [mlines.Line2D([], [], color=color, marker='o', linestyle='None', label=model)
+                   for model, color in model_color.items()]
+        if len(unique_sem_models) > 1:
+            handles.extend(mlines.Line2D([], [], color='grey', marker=sem_markers.get(sem, 'o'),
+                                         linestyle='None', label=sem) for sem in unique_sem_models)
+        elif unique_sem_models[0] != 'semantic_model':
+            subtitle += f'  |  {unique_sem_models[0]}'
+        fig.legend(handles=handles, loc='outside lower center', ncols=min(len(handles), 6),
+                   frameon=False, handletextpad=0.3, columnspacing=1.2)
         n_label = f'{len(unique_models)} models, {len(comparison_table)} runs'
-        all_times = comparison_table['avg_duration_per_question'].tolist()
     else:
+        fig, ax = plt.subplots(figsize=(12, 7), layout='constrained')
+        ax.set_ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
         models = comparison_table['model'].tolist()
         accuracy = comparison_table['accuracy_percent'].tolist()
         avg_time = comparison_table['avg_duration_per_question'].tolist()
         colors = (base_colors * ((len(models) // len(base_colors)) + 1))[:len(models)]
-        sem_list = comparison_table[sem_col].fillna('semantic_model').tolist() if sem_col else ['semantic_model'] * len(models)
-        for i, (x, y, c, s) in enumerate(zip(avg_time, accuracy, colors, sem_list)):
-            plt.scatter(x, y, c=c, marker=sem_markers.get(s, 'o'), s=40, alpha=0.7, edgecolors='black', linewidth=2)
-            plt.annotate(models[i], (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
+        for i, (x, y, c, s) in enumerate(zip(avg_time, accuracy, colors, comparison_table['semantic_model'])):
+            ax.scatter(x, y, c=c, marker=sem_markers.get(s, 'o'), s=40, alpha=0.7, edgecolors='black', linewidth=2)
+            ax.annotate(models[i], (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
         n_label = f'{len(models)} models'
-        all_times = avg_time
 
-    plt.xlabel('Avg Duration (seconds) - lower is better', fontsize=12, fontweight='bold')
-    plt.ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    plt.title(f'Text to SQL: Duration vs Accuracy ({n_label})\n(NVIDIA RTX A2000 Laptop, 4GB VRAM, 32GB RAM, llama.cpp)', fontsize=14, fontweight='bold')
-    import numpy as np
-    xmax = max(np.ceil(max(all_times) / 5) * 5, 5)
-    plt.xlim(0, xmax)
-    all_acc = comparison_table['accuracy_percent'].tolist()
-    plt.ylim(0, 105)
-    ax = plt.gca()
-    ax.set_xticks(np.arange(0, xmax + 5, 5))
-    ax.set_yticks(np.arange(0, 110, 10))
-    plt.grid(True, alpha=0.3)
-    ax.add_patch(plt.matplotlib.patches.Rectangle(
-        (0, 90), 5, 10, transform=ax.transData,
-        facecolor='#00cc44', alpha=0.12, zorder=0
-    ))
+    fig.suptitle(f'Text to SQL: Duration vs Accuracy ({n_label})', fontsize=15, fontweight='bold')
+    fig.axes[0].set_title(subtitle, fontsize=10, color='#505050', pad=10)
+    xmax = max(np.ceil(comparison_table['avg_duration_per_question'].max() / 5) * 5, 5)
+    bottom = fig.axes[-1]
+    bottom.set_xlabel('Avg seconds per question (lower is better)', fontsize=11, fontweight='bold')
+    bottom.set_xlim(0, xmax)
+    bottom.set_ylim(70, 105)
+    bottom.set_xticks(np.arange(0, xmax + 5, 5))
+    bottom.set_yticks(np.arange(70, 105, 5))
+    for ax in fig.axes:
+        ax.grid(True, alpha=0.3)
+        ax.add_patch(plt.matplotlib.patches.Rectangle(
+            (0, 90), 5, 10, transform=ax.transData,
+            facecolor='#00cc44', alpha=0.12, zorder=0
+        ))
 
-    plt.tight_layout()
     chart_path = os.path.join(output_dir, 'chart.png')
-    plt.savefig(chart_path, dpi=150, bbox_inches='tight')
+    fig.savefig(chart_path, dpi=150, bbox_inches='tight')
     print(f'Chart saved to {chart_path}')
-    plt.show()
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
 
 def plot_model_history(all_runs, model_name):
@@ -1623,8 +1632,6 @@ def run_test(model_name, semantic_model=None):
 
 def show_wrong_answers(model_name=None):
     """Display wrong answers for the latest run of a model, compared to the baseline."""
-    from IPython.display import display as _display
-
     if model_name is None:
         if last_tested_model is None:
             print("No model tested yet. Pass a model_name.")
@@ -1662,15 +1669,48 @@ def show_wrong_answers(model_name=None):
         print('Generated SQL:')
         print(r['sql_query'])
         print()
-        from IPython.display import HTML as _HTML
-        side_by_side = (
-            f'<div style="display:flex;gap:2em">'
-            f'<div><b>Expected ({len(ref_df)} rows)</b>{ref_df.head(10).to_html(index=False)}</div>'
-            f'<div><b>Got ({len(got_df)} rows)</b>{got_df.head(10).to_html(index=False)}</div>'
-            f'</div>'
-        )
-        _display(_HTML(side_by_side))
+        print(f'Expected ({len(ref_df)} rows):')
+        print(ref_df.head(10).to_string(index=False))
+        print(f'Got ({len(got_df)} rows):')
+        print(got_df.head(10).to_string(index=False))
         print()
 
     if wrong_count == 0:
         print('All answers correct.')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('models', nargs='*', metavar='MODEL',
+                        help='Model IDs from models_config.json, in run order. Omit to chart saved runs only.')
+    parser.add_argument('--update', action='store_true', help='Update llama.cpp before running.')
+    args = parser.parse_args(argv)
+
+    load_config(initialize=False)
+    for name in args.models:
+        if name not in MODEL_CONFIGS:
+            parser.error(f"Unknown model '{name}'. Available: {', '.join(MODEL_CONFIGS)}")
+
+    if args.update or (args.models and not _server_executable().is_file()):
+        update_llama_cpp()
+    if args.models:
+        init()
+    for i, name in enumerate(args.models):
+        if i:
+            print('Cooling down GPU for 60 seconds...')
+            time.sleep(60)
+        print(run_test(name))
+        show_wrong_answers(name)
+
+    runs = analyze_all_runs('2026-04-13')
+    if not runs.empty:
+        runs = runs[runs['semantic_model'] == pathlib.Path(test_semantic_model_url).stem]
+    if runs.empty:
+        parser.error('No simplified OSI runs found since April 13, 2026.')
+    print(runs[['timestamp', 'model', 'accuracy_percent', 'avg_duration_per_question',
+                'avg_tokens_per_s', 'server_errors']].to_string(index=False))
+    plot_results(runs, show=False)
+
+
+if __name__ == '__main__':
+    main()

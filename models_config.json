@@ -68,6 +68,23 @@
       "top_k": 50,
       "repeat_penalty": 1.1,
       "description": "LiquidAI LFM3-1.7B (4-bit Q4_K_M, reasoning off)"
+    },
+    "nanbeige4.3-3b": {
+      "model_path": "models/Nanbeige4.3-3B-Q4_K_M.gguf",
+      "hf_repo": "Nanbeige/Nanbeige4.3-3B-GGUF",
+      "context_size": 8192,
+      "gpu_layers": 99,
+      "flash_attn": "on",
+      "reasoning": "off",
+      "fit": true,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0",
+      "batch_size": 2048,
+      "temp": 0.6,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "description": "Nanbeige 4.3 3B (4-bit Q4_K_M, reasoning off, Q8 KV cache)"
     }
   }
 }

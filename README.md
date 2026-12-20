@@ -6,14 +6,14 @@ A benchmark for general-purpose small language models (SLMs) generating DuckDB S
 
 ![Text to SQL: Duration vs Accuracy](chart.png)
 
-Each dot is one benchmark run using the simplified OSI model since April 13, 2026. New runs add dots without replacing or averaging earlier results. Faster, more accurate runs appear toward the top left.
+Each dot is one benchmark run using the simplified OSI model since April 13, 2026. The H1 (January–June) and H2 (July–December) rows share one time axis, the same accuracy scale and a single model legend. New runs add dots without replacing or averaging earlier results. Faster, more accurate runs appear toward the top left of each row.
 
 ## How It Works
 
 1. **Semantic Model** — The OSI YAML describes `v_transactions`, four dimensions, relationships, measures and SQL instructions. Generation and feedback use the same rendered prompt.
 2. **20 Test Questions** — Ranging from simple aggregations to complex multi-year comparisons with return rates ([questions.json](questions/questions.json))
 3. **Local LLM Inference** — Models run locally via [llama.cpp](https://github.com/ggml-org/llama.cpp) server, quantized to Q4_K_M (4-bit)
-4. **Automated Judging** — The notebook compares stored results with the Claude Opus reference. `analyze_results()` can also re-execute the latest SQL for each model. Both exclude archived non-SQL runs without deleting their files.
+4. **Automated Judging** — The script compares stored results with the Claude Opus reference. `analyze_results()` can also re-execute the latest SQL for each model. Both exclude archived non-SQL runs without deleting their files.
 
 ## Hardware
 
@@ -29,46 +29,46 @@ Each dot is one benchmark run using the simplified OSI model since April 13, 202
 | Qwen3-4B-Instruct-2507 | 4B | Dense | Q4_K_M |
 | Gemma4-E4B | ~4B effective (7.5B total) | Dense with per-layer embeddings | Q4_K_M |
 | LiquidAI LFM3-1.7B | 1.7B | Tri-hybrid | Q4_K_M |
-
-To refresh the chart from saved logs without running inference, run the notebook's first and last cells. The model list controls which models run, not which results appear on the chart.
+| Nanbeige 4.3-3B | 3B non-embedding | Looped transformer | Q4_K_M |
 
 ## Evaluation
 
 - **Exact match** — every row must match (100% threshold); extra columns are counted as wrong
-- **Raw vs feedback accuracy** — summary reports both first-attempt accuracy and accuracy after self-correction via feedback loop
+- **Accuracy** — the chart and terminal summary use the final results after the feedback loop
 - **Numeric tolerance** — 0.5% relative tolerance for floating point aggregations
 
 ## Running the Benchmark
 
 ### Prerequisites
 
-- Python with `duckdb`, `pandas`, `numpy`, `matplotlib`, `requests`, `psutil`, `PyYAML`, `IPython` and a Jupyter kernel
-- A compatible NVIDIA driver and space for [llama.cpp](https://github.com/ggml-org/llama.cpp) and the GGUFs (about 11.3 GB for all four models)
+- Python with `duckdb`, `pandas`, `numpy`, `matplotlib>=3.7`, `requests`, `psutil` and `PyYAML`
+- For inference: a compatible NVIDIA driver and space for [llama.cpp](https://github.com/ggml-org/llama.cpp) and the selected GGUFs
 
 ### Usage
 
-Run [SLM_SQL_test.ipynb](SLM_SQL_test.ipynb) from the checkout. Relative model paths resolve beside `models_config.json`; absolute paths are also supported. Missing weights download on demand. For a single run:
+Use [slm_benchmark.py](slm_benchmark.py) from a terminal. With no arguments it scores saved logs and refreshes [chart.png](chart.png) without opening the database, downloading models or starting inference.
 
-```python
-import slm_benchmark as bench
-
-bench.load_config()
-bench.update_llama_cpp()
-bench.run_test('qwen3-4b-instruct-2507')
-bench.show_wrong_answers()
+```powershell
+python slm_benchmark.py
 ```
 
-`run_test()` starts the server, asks all 20 questions, saves a JSON log and stops the server. To run LiquidAI alone, use `bench.run_test('lfm3-1.7b')`. To override the default for one run, pass a path or URL to a plain-text SQL prompt via `semantic_model`.
+To benchmark one or more models, pass their IDs from [models_config.json](models_config.json):
 
-`update_llama_cpp()` selects the newest published nightly with both Windows CUDA 12.4 archives. It checks the downloads, build number and CUDA device before switching the active version in `llama/version.txt`. Previous builds remain available. Leave port 8080 free; the benchmark only stops its own server.
+```powershell
+python slm_benchmark.py qwen3-4b-instruct-2507
+python slm_benchmark.py --update qwen3-4b-instruct-2507 lfm3-1.7b
+```
+
+Models run one at a time with a 60-second cooldown between them. Each run asks all 20 questions, saves a JSON log, stops the server and prints missed answers. The chart includes all eligible saved runs, not just the models on the command line. Missing weights download on demand. Relative model paths resolve beside `models_config.json`.
+
+The script installs llama.cpp if missing on the first benchmark. Pass `--update` to check for the latest Windows CUDA 12.4 nightly. The updater verifies the downloads, build number and CUDA device before switching the active version in `llama/version.txt`. Previous builds remain available. Leave port 8080 free; the benchmark only stops its own server.
 
 New logs record the runtime build and model settings. `analyze_all_runs()` counts server errors separately, including failed feedback requests. A failed initial request still counts against accuracy; a failed confirmation leaves the successfully executed answer in place.
 
 ## Project Structure
 
 ```
-├── SLM_SQL_test.ipynb    # Main benchmark notebook
-├── slm_benchmark.py      # Core benchmark module
+├── slm_benchmark.py      # Benchmark and chart command
 ├── data/                 # DS01.duckdb and build_benchmark.py
 ├── models_config.json    # Model registry (paths, sampling params, reasoning budget)
 ├── semantic_models/      # semantic_model_simplified.yaml

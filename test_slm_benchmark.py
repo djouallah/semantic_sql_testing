@@ -69,6 +69,64 @@ def test_retired_runs_do_not_displace_sql_or_unmarked_baseline(tmp_path, monkeyp
         assert bench.duckdb.sql("SELECT timestamp FROM results_filtered WHERE model = 'control'").fetchall() == [('20260402_123456',)]
 
 
+def test_chart_splits_runs_at_july_with_shared_scales_and_colors(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+
+    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
+    monkeypatch.setattr(plt, 'show', lambda: None)
+    runs = bench.pd.DataFrame({
+        'timestamp': ['20260701_000000', '20260630_235959', '20260413_110649'],
+        'model': ['qwen', 'qwen', 'gemma'],
+        'accuracy_percent': [90, 95, 100],
+        'avg_duration_per_question': [8, 9, 42],
+    })
+    bench.plot_results(runs)
+    fig = plt.gcf()
+    try:
+        first, second = fig.axes
+        assert first.get_ylabel() == 'H1 2026'
+        assert second.get_ylabel() == 'H2 2026'
+        assert first.get_position().y0 > second.get_position().y1
+        assert first.get_shared_x_axes().joined(first, second)
+        assert not first.get_xticklabels() and second.get_xticklabels()
+        assert not first.spines['bottom'].get_visible()
+        assert first.get_xlim() == second.get_xlim()
+        assert first.get_ylim() == second.get_ylim()
+        points = [{tuple(xy): tuple(c.get_facecolors()[0])
+                   for c in ax.collections for xy in c.get_offsets()} for ax in fig.axes]
+        assert set(points[0]) == {(9, 95), (42, 100)}
+        assert set(points[1]) == {(8, 90)}
+        assert points[0][9, 95] == points[1][8, 90]
+    finally:
+        plt.close(fig)
+
+
+def test_cli_charts_saved_history_without_inference(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
+    monkeypatch.setattr(bench, 'init', Mock(side_effect=AssertionError('unexpected database initialization')))
+    monkeypatch.setattr(bench, 'update_llama_cpp', Mock(side_effect=AssertionError('unexpected download')))
+    monkeypatch.setattr(bench, 'run_test', Mock(side_effect=AssertionError('unexpected inference')))
+    log = tmp_path / 'log'
+    log.mkdir()
+    for day, model, semantic in [
+        ('20260307', bench.model0, None),
+        ('20260412', 'old', 'semantic_model_simplified'),
+        ('20260413', 'first', 'semantic_model_simplified'),
+        ('20260701', 'other', 'other_prompt'),
+        ('20261220', 'second', 'semantic_model_simplified'),
+    ]:
+        timestamp = f'{day}_120000'
+        row = dict(model=model, timestamp=timestamp, SF=1, semantic_model=semantic,
+                   nbr=1, result=[{'n': 1}], duration_s=8)
+        (log / f'{timestamp}_{model}.json').write_text(json.dumps([row]), encoding='utf-8')
+
+    bench.main([])
+    summary = capsys.readouterr().out
+    assert '20260413_120000' in summary and '20261220_120000' in summary
+    assert '20260412_120000' not in summary and '20260701_120000' not in summary
+    assert (tmp_path / 'chart.png').is_file()
+
+
 def test_nightly_requires_both_archives_and_does_not_replace_a_working_build(tmp_path, monkeypatch):
     def release(tag, draft=False):
         assets = [{'name': f'{prefix}-bin-win-cuda-12.4-x64.zip', 'state': 'uploaded',
