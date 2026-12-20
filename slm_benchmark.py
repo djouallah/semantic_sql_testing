@@ -377,11 +377,15 @@ def start_server(model_name):
 
     if 'reasoning' in selected_config:
         cmd.extend(['--reasoning', str(selected_config['reasoning'])])
+    if 'reasoning_preserve' in selected_config:
+        cmd.append('--reasoning-preserve' if selected_config['reasoning_preserve'] else '--no-reasoning-preserve')
 
     server_env = os.environ.copy()
 
     if 'batch_size' in selected_config:
         cmd.extend(['-b', str(selected_config['batch_size'])])
+    if 'ubatch_size' in selected_config:
+        cmd.extend(['-ub', str(selected_config['ubatch_size'])])
 
     if 'parallel' in selected_config:
         cmd.extend(['--parallel', str(selected_config['parallel'])])
@@ -405,6 +409,8 @@ def start_server(model_name):
                          ('fit_target', '--fit-target'),
                          ('spec_type', '--spec-type'), ('spec_draft_n_max', '--spec-draft-n-max'),
                          ('spec_draft_model', '--spec-draft-model'),
+                         ('spec_draft_cache_type_k', '--spec-draft-type-k'),
+                         ('spec_draft_cache_type_v', '--spec-draft-type-v'),
                          ('temp', '--temp'), ('top_p', '--top-p'), ('top_k', '--top-k'),
                          ('min_p', '--min-p'), ('repeat_penalty', '--repeat-penalty'),
                          ('presence_penalty', '--presence-penalty')]:
