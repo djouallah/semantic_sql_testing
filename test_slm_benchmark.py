@@ -1,10 +1,32 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import duckdb
 import pytest
 
 import slm_benchmark as bench
+
+
+def test_split_model_download_fetches_missing_sibling_from_quant_folder(tmp_path, monkeypatch):
+    first = tmp_path / 'model-00001-of-00002.gguf'
+    first.write_bytes(b'cached')
+    monkeypatch.setattr(bench, 'MODEL_CONFIGS', {
+        'split': {'model_path': str(first), 'hf_repo': 'org/model', 'hf_subfolder': 'IQ3'},
+    })
+    response = MagicMock()
+    response.headers = {'content-length': '6'}
+    response.iter_content.return_value = [b'second']
+    get = MagicMock()
+    get.return_value.__enter__.return_value = response
+    monkeypatch.setattr(bench.requests, 'get', get)
+
+    bench.download_model_if_missing('split')
+    bench.download_model_if_missing('split')
+
+    get.assert_called_once()
+    assert get.call_args.args[0] == 'https://huggingface.co/org/model/resolve/main/IQ3/model-00002-of-00002.gguf'
+    assert first.read_bytes() == b'cached'
+    assert (tmp_path / 'model-00002-of-00002.gguf').read_bytes() == b'second'
 
 
 def test_prompt_overrides_apply_to_one_run_and_its_feedback(tmp_path, monkeypatch):

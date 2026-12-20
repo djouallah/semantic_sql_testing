@@ -25,6 +25,7 @@ Each marker represents one benchmark run using the simplified OSI model since Ap
 
 | Model | Parameters | Type | Quantization |
 |-------|-----------|------|-------------|
+| Qwen4-35B-A3B | 35B (~3B active) | Mixture of experts | UD-IQ3_XXS |
 | Qwen3.5-4B | 4B | Dense hybrid | Q4_K_M |
 | Qwen3-4B-Instruct-2507 | 4B | Dense | Q4_K_M |
 | Gemma 4 E2B | ~2B effective | Dense with per-layer embeddings | QAT UD-Q4_K_XL |
@@ -59,6 +60,7 @@ To benchmark one or more models, pass their IDs from [models_config.json](models
 ```powershell
 python slm_benchmark.py qwen3-4b-instruct-2507
 python slm_benchmark.py qwen3.5-4b
+python slm_benchmark.py qwen4-35b-a3b
 python slm_benchmark.py gemma4-e2b
 python slm_benchmark.py gemma4-e4b
 python slm_benchmark.py bonsai2-9b
@@ -66,6 +68,8 @@ python slm_benchmark.py --update qwen3-4b-instruct-2507 lfm3-1.7b
 ```
 
 The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp --spec-draft-n-max 2` (tested on llama.cpp b13526). Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
+
+The `qwen4-35b-a3b` preset downloads both [UD-IQ3_XXS shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-IQ3_XXS) (26.76 GiB total). On upstream llama.cpp b13526 it keeps the experts in system RAM, sizes a GPU expert cache automatically and reads per-layer embeddings on demand from the SSD. It uses one 8192-token slot with thinking and MTP off.
 
 The `gemma4-e2b` preset uses [Gemma 4 E2B QAT and its separate MTP assistant](https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/blob/main/MTP/README.md) with thinking off and up to four draft tokens. The script downloads both files from the same repository and passes the assistant to `--spec-draft-model`.
 

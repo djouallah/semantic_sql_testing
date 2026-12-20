@@ -256,15 +256,22 @@ def kill_process_on_port(port):
 
 
 def download_model_if_missing(model_name):
-    """Fetch the target GGUF and any separate draft GGUF from the same repository."""
+    """Fetch all target GGUF shards and any separate draft GGUF."""
     config = MODEL_CONFIGS[model_name]
     hf_repo = config.get('hf_repo')
-    _download_gguf_if_missing(config['model_path'], hf_repo)
+    model_path = config['model_path']
+    split = re.fullmatch(r'(.+)-00001-of-(\d{5})\.gguf', model_path)
+    paths = [model_path]
+    if split:
+        prefix, count = split.groups()
+        paths.extend(f'{prefix}-{i:05d}-of-{count}.gguf' for i in range(2, int(count) + 1))
+    for path in paths:
+        _download_gguf_if_missing(path, hf_repo, config.get('hf_subfolder'))
     if 'spec_draft_model' in config:
         _download_gguf_if_missing(config['spec_draft_model'], hf_repo)
 
 
-def _download_gguf_if_missing(model_path, hf_repo):
+def _download_gguf_if_missing(model_path, hf_repo, hf_subfolder=None):
     if os.path.exists(model_path):
         return
     if not hf_repo:
@@ -273,6 +280,8 @@ def _download_gguf_if_missing(model_path, hf_repo):
             f"Add 'hf_repo' to the model config to enable auto-download."
         )
     filename = os.path.basename(model_path)
+    if hf_subfolder:
+        filename = f"{hf_subfolder}/{filename}"
     url = f"https://huggingface.co/{hf_repo}/resolve/main/{filename}"
     print(f"Model not found locally. Downloading from Hugging Face...")
     print(f"  Repo : {hf_repo}")
@@ -386,7 +395,14 @@ def start_server(model_name):
         for pattern, device in selected_config['override_tensors']:
             cmd.extend(['--override-tensor', f'{pattern}={device}'])
 
-    for param, flag in [('spec_type', '--spec-type'), ('spec_draft_n_max', '--spec-draft-n-max'),
+    if selected_config.get('cpu_moe'):
+        cmd.append('--cpu-moe')
+    if selected_config.get('moe_cache_fit'):
+        cmd.append('--moe-cache-fit')
+
+    for param, flag in [('load_mode', '--load-mode'), ('lazy_mode', '--lazy-mode'),
+                         ('fit_target', '--fit-target'),
+                         ('spec_type', '--spec-type'), ('spec_draft_n_max', '--spec-draft-n-max'),
                          ('spec_draft_model', '--spec-draft-model'),
                          ('temp', '--temp'), ('top_p', '--top-p'), ('top_k', '--top-k'),
                          ('min_p', '--min-p'), ('repeat_penalty', '--repeat-penalty'),
