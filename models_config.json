@@ -42,6 +42,26 @@
       "presence_penalty": 1.5,
       "description": "Qwen3.5-4B (4-bit Q4_K_M, MTP, reasoning off)"
     },
+    "gemma4-e2b": {
+      "model_path": "models/gemma4-e2b-qat/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf",
+      "hf_repo": "unsloth/gemma-4-E2B-it-qat-GGUF",
+      "spec_draft_model": "models/gemma4-e2b-qat/mtp-gemma-4-E2B-it.gguf",
+      "spec_type": "draft-mtp",
+      "spec_draft_n_max": 4,
+      "context_size": 8192,
+      "gpu_layers": 99,
+      "parallel": 1,
+      "flash_attn": "on",
+      "reasoning": "off",
+      "fit": "off",
+      "batch_size": 2048,
+      "temp": 1.0,
+      "top_p": 0.95,
+      "top_k": 64,
+      "min_p": 0.0,
+      "repeat_penalty": 1.0,
+      "description": "Gemma 4 E2B-it (4-bit QAT, MTP, reasoning off)"
+    },
     "gemma4-e4b": {
       "model_path": "models/gemma-4-E4B-it-Q4_K_M.gguf",
       "hf_repo": "unsloth/gemma-4-E4B-it-GGUF",
@@ -57,6 +77,24 @@
       "min_p": 0.0,
       "repeat_penalty": 1.0,
       "description": "Gemma 4 E4B-it (4-bit Q4_K_M)"
+    },
+    "bonsai2-9b": {
+      "model_path": "models/Ternary-Bonsai-2-9B-Q2_0.gguf",
+      "hf_repo": "prism-ml/Ternary-Bonsai-2-9B-gguf",
+      "context_size": 8192,
+      "gpu_layers": 99,
+      "parallel": 1,
+      "flash_attn": "on",
+      "reasoning": "off",
+      "fit": "off",
+      "batch_size": 2048,
+      "temp": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0.0,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 1.5,
+      "description": "Ternary Bonsai 2 9B (Q2_0, reasoning off)"
     },
     "lfm3-1.7b": {
       "model_path": "models/LFM3-1.7B-Q4_K_M.gguf",

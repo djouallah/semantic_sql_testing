@@ -64,8 +64,11 @@ def load_config(path=PROJECT_DIR / 'models_config.json', *, initialize=True):
         cfg = json.load(f)
     global MODEL_CONFIGS
     MODEL_CONFIGS = cfg.get('models', {})
+    config_dir = pathlib.Path(path).resolve().parent
     for config in MODEL_CONFIGS.values():
-        config['model_path'] = str(pathlib.Path(path).resolve().parent / config['model_path'])
+        config['model_path'] = str(config_dir / config['model_path'])
+        if 'spec_draft_model' in config:
+            config['spec_draft_model'] = str(config_dir / config['spec_draft_model'])
     for key, value in cfg.get('settings', {}).items():
         configure(**{key: value})
     print(f"Loaded {len(MODEL_CONFIGS)} model(s) from {path}")
@@ -253,12 +256,17 @@ def kill_process_on_port(port):
 
 
 def download_model_if_missing(model_name):
-    """Download model GGUF from Hugging Face if not present locally."""
+    """Fetch the target GGUF and any separate draft GGUF from the same repository."""
     config = MODEL_CONFIGS[model_name]
-    model_path = config['model_path']
+    hf_repo = config.get('hf_repo')
+    _download_gguf_if_missing(config['model_path'], hf_repo)
+    if 'spec_draft_model' in config:
+        _download_gguf_if_missing(config['spec_draft_model'], hf_repo)
+
+
+def _download_gguf_if_missing(model_path, hf_repo):
     if os.path.exists(model_path):
         return
-    hf_repo = config.get('hf_repo')
     if not hf_repo:
         raise FileNotFoundError(
             f"Model file not found: {model_path}\n"
@@ -379,6 +387,7 @@ def start_server(model_name):
             cmd.extend(['--override-tensor', f'{pattern}={device}'])
 
     for param, flag in [('spec_type', '--spec-type'), ('spec_draft_n_max', '--spec-draft-n-max'),
+                         ('spec_draft_model', '--spec-draft-model'),
                          ('temp', '--temp'), ('top_p', '--top-p'), ('top_k', '--top-k'),
                          ('min_p', '--min-p'), ('repeat_penalty', '--repeat-penalty'),
                          ('presence_penalty', '--presence-penalty')]:
