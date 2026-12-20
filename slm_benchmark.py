@@ -1630,8 +1630,11 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
             px_m = float(p_sub['avg_duration_per_question'].mean())
             py_m = float(p_sub['accuracy_percent'].mean())
             lx_m = float(l_sub['avg_duration_per_question'].mean())
-            ly_m = float(l_sub['accuracy_percent'].mean())
-            if abs(px_m - lx_m) < 0.4 and abs(py_m - ly_m) < 0.4:
+            best_latest = l_sub.sort_values(['accuracy_percent', 'avg_duration_per_question'],
+                                            ascending=[False, True]).iloc[0]
+            lx_tip = float(best_latest['avg_duration_per_question'])
+            ly_tip = float(best_latest['accuracy_percent'])
+            if abs(px_m - lx_tip) < 0.4 and abs(py_m - ly_tip) < 0.4:
                 continue
             if len(p_sub) > 1:
                 ax.scatter(
@@ -1639,10 +1642,10 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                     marker='o', s=32, linewidth=1.5, alpha=0.9, zorder=5
                 )
             # For right-to-left arrows (lx < px), rad > 0 bows upward and rad < 0 bows downward
-            rad = 0.12 if ly_m >= 90 else -0.14
+            rad = 0.12 if ly_tip >= 90 else -0.14
             ax.annotate(
                 '',
-                xy=(lx_m, ly_m),
+                xy=(lx_tip, ly_tip),
                 xytext=(px_m, py_m),
                 arrowprops=dict(
                     arrowstyle='-|>,head_length=0.65,head_width=0.35',
@@ -1659,13 +1662,13 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                 added_badge = next((b for b in latest_badges if b not in prev_badges), None)
                 callout = f'{speedup:.1f}× faster' + (f' ({added_badge})' if added_badge else '')
                 # Quadratic Bezier midpoint sits at midpoint + 0.5 * perp_offset
-                dx, dy = lx_m - px_m, ly_m - py_m
+                dx, dy = lx_tip - px_m, ly_tip - py_m
                 # Convert approximate perpendicular arc apex into data coords
                 x_scale, y_scale = 45.0, 35.0
                 ux, uy = dx / x_scale, dy / y_scale
                 # Right-hand normal of (ux, uy) is (uy, -ux); rad>0 bows toward right-hand normal
-                arc_x = (px_m + lx_m) / 2.0 + 0.5 * rad * uy * x_scale
-                arc_y = (py_m + ly_m) / 2.0 - 0.5 * rad * ux * y_scale
+                arc_x = (px_m + lx_tip) / 2.0 + 0.5 * rad * uy * x_scale
+                arc_y = (py_m + ly_tip) / 2.0 - 0.5 * rad * ux * y_scale
                 arc_y = max(ylim[0] + 1.5, min(ylim[1] - 1.2, arc_y))
                 pill_w = (len(callout) * 0.42 + 1.0) * ((xlim[1] - xlim[0]) / 45.0)
                 pill_h = 1.9 * ((ylim[1] - ylim[0]) / 33.0)
