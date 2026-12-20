@@ -1418,8 +1418,8 @@ def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim, *, reserve
             if y1 > ylim[1] - 0.3:
                 score += 100.0 * (y1 - (ylim[1] - 0.3))
 
-            # Penalize overlapping the green target zone text box (0..5, 90..100)
-            if x0 < 5.2 and x1 > 0.0 and y0 < 99.8 and y1 > 90.2:
+            # Penalize overlapping the green target zone text box (0..5, 95..100)
+            if x0 < 5.2 and x1 > 0.0 and y0 < 99.8 and y1 > 95.2:
                 score += 40.0
 
             # Penalize covering data points or arrow midpoints
@@ -1537,12 +1537,12 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
 
     # Target zone (shaded + labeled)
     ax.add_patch(mpatches.Rectangle(
-        (0, 90), 5, 10, transform=ax.transData,
+        (0, 95), 5, 5, transform=ax.transData,
         facecolor='#10b981', alpha=0.11, edgecolor='#10b981',
         linewidth=0.8, linestyle=':', zorder=0
     ))
     ax.text(
-        2.5, 95.0, 'Target zone\n<5s, ≥90%',
+        2.5, 97.5, 'Target zone\n<5s, ≥95%',
         ha='center', va='center', fontsize=9.5, fontweight='semibold',
         color='#047857', alpha=0.85, zorder=1
     )
@@ -1858,7 +1858,7 @@ def plot_model_history(all_runs, model_name):
     ax.set_yticks(np.arange(0, 110, 10))
     ax.grid(True, alpha=0.3)
     ax.add_patch(plt.matplotlib.patches.Rectangle(
-        (0, 90), 5, 10, transform=ax.transData,
+        (0, 95), 5, 5, transform=ax.transData,
         facecolor='#00cc44', alpha=0.12, zorder=0
     ))
 
