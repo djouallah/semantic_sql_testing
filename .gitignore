@@ -28,3 +28,6 @@ Thumbs.db
 .DS_Store
 llama_server.log
 log/20260329_230430_gemma3-4b.json
+
+# Rejected benchmark runs kept locally
+/log/failed/

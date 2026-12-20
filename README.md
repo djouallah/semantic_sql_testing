@@ -79,6 +79,8 @@ The `bonsai2-9b` preset uses the [upstream-compatible Q2_0 weights](https://hugg
 
 Models run one at a time with a 60-second cooldown between them. Each run asks all 20 questions, saves a JSON log, stops the server and prints missed answers. The chart includes all eligible saved runs, not just the models on the command line. Missing weights download on demand. Relative model paths resolve beside `models_config.json`.
 
+Move rejected JSON results to `log/failed/` before regenerating the chart. Git ignores that folder, and the benchmark reads only JSON files directly under `log/`.
+
 The script installs llama.cpp if missing on the first benchmark. Pass `--update` to check for the latest Windows CUDA 12.4 nightly. The updater verifies the downloads, build number and CUDA device before switching the active version in `llama/version.txt`. Previous builds remain available. Leave port 8080 free; the benchmark only stops its own server.
 
 New logs record the runtime build and model settings. `analyze_all_runs()` counts server errors separately, including failed feedback requests. A failed initial request still counts against accuracy; a failed confirmation leaves the successfully executed answer in place.
