@@ -1382,8 +1382,14 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
             normalized = [pathlib.Path(s).stem if pathlib.Path(s).suffix else s for s in semantic_model]
             comparison_table = comparison_table[comparison_table[sem_col_check].isin(normalized)]
 
+    xmax, ymin = 45, 75
+    if not comparison_table.empty:
+        comparison_table = comparison_table[
+            comparison_table['avg_duration_per_question'].between(0, xmax)
+            & comparison_table['accuracy_percent'].between(ymin, 100)
+        ]
     if comparison_table.empty:
-        print("plot_results: no data after filtering — check models/semantic_model args")
+        print(f"plot_results: no data after filtering to 0-{xmax}s and {ymin}-100% accuracy")
         return
 
     base_colors = ['#1f77b4', '#2e8b57', '#ff8c00', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf']
@@ -1403,21 +1409,21 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
         dates = pd.to_datetime(comparison_table['timestamp'], format='%Y%m%d_%H%M%S')
         halves = comparison_table.groupby([dates.dt.year, (dates.dt.month - 1) // 6 + 1])
         fig, panels = plt.subplots(len(halves), 1, sharex=True, sharey=True, squeeze=False,
-                                   figsize=(12, max(6, 2.8 * len(halves) + 1.5)), layout='constrained')
+                                   figsize=(16, max(8, 3.6 * len(halves) + 1.8)), layout='constrained')
         unique_models = sorted(comparison_table['model'].unique())
         model_color = {m: base_colors[i % len(base_colors)] for i, m in enumerate(unique_models)}
 
         for ax, ((year, half), runs) in zip(panels.flat, halves):
             ax.set_ylabel(f'H{half} {year}', rotation=0, ha='right', va='center',
-                          fontsize=11, fontweight='bold', labelpad=12)
+                          fontsize=14, fontweight='bold', labelpad=12)
             ax.yaxis.set_major_formatter('{x:.0f}%')
-            ax.tick_params(length=0, pad=6)
+            ax.tick_params(length=0, pad=8, labelsize=12)
             ax.spines[['top', 'right', 'left']].set_visible(False)
             ax.spines['bottom'].set_visible(ax is panels[-1, 0])
             for (model, sem), points in runs.groupby(['model', 'semantic_model']):
                 ax.scatter(points['avg_duration_per_question'], points['accuracy_percent'],
                            c=model_color[model], marker=sem_markers.get(sem, 'o'),
-                           s=50, alpha=0.8, edgecolors='black', linewidth=1, zorder=3)
+                           s=85, alpha=0.8, edgecolors='black', linewidth=1, zorder=3, clip_on=False)
 
         handles = [mlines.Line2D([], [], color=color, marker='o', linestyle='None', label=model)
                    for model, color in model_color.items()]
@@ -1426,30 +1432,30 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                                          linestyle='None', label=sem) for sem in unique_sem_models)
         elif unique_sem_models[0] != 'semantic_model':
             subtitle += f'  |  {unique_sem_models[0]}'
-        fig.legend(handles=handles, loc='outside lower center', ncols=min(len(handles), 6),
-                   frameon=False, handletextpad=0.3, columnspacing=1.2)
+        fig.legend(handles=handles, loc='outside lower center', ncols=min(len(handles), 7),
+                   fontsize=12, markerscale=1.4, frameon=False, handletextpad=0.3, columnspacing=1.2)
         n_label = f'{len(unique_models)} models, {len(comparison_table)} runs'
     else:
-        fig, ax = plt.subplots(figsize=(12, 7), layout='constrained')
-        ax.set_ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
+        fig, ax = plt.subplots(figsize=(16, 9), layout='constrained')
+        ax.set_ylabel('Accuracy (%)', fontsize=14, fontweight='bold')
+        ax.tick_params(labelsize=12)
         models = comparison_table['model'].tolist()
         accuracy = comparison_table['accuracy_percent'].tolist()
         avg_time = comparison_table['avg_duration_per_question'].tolist()
         colors = (base_colors * ((len(models) // len(base_colors)) + 1))[:len(models)]
         for i, (x, y, c, s) in enumerate(zip(avg_time, accuracy, colors, comparison_table['semantic_model'])):
-            ax.scatter(x, y, c=c, marker=sem_markers.get(s, 'o'), s=40, alpha=0.7, edgecolors='black', linewidth=2)
+            ax.scatter(x, y, c=c, marker=sem_markers.get(s, 'o'), s=70, alpha=0.7, edgecolors='black', linewidth=2, clip_on=False)
             ax.annotate(models[i], (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
         n_label = f'{len(models)} models'
 
-    fig.suptitle(f'Text to SQL: Duration vs Accuracy ({n_label})', fontsize=15, fontweight='bold')
-    fig.axes[0].set_title(subtitle, fontsize=10, color='#505050', pad=10)
-    xmax = max(np.ceil(comparison_table['avg_duration_per_question'].max() / 5) * 5, 5)
+    fig.suptitle(f'Text to SQL: Duration vs Accuracy ({n_label})', fontsize=19, fontweight='bold')
+    fig.axes[0].set_title(subtitle, fontsize=12, color='#505050', pad=14)
     bottom = fig.axes[-1]
-    bottom.set_xlabel('Avg seconds per question (lower is better)', fontsize=11, fontweight='bold')
+    bottom.set_xlabel('Avg seconds per question (lower is better)', fontsize=14, fontweight='bold')
     bottom.set_xlim(0, xmax)
-    bottom.set_ylim(70, 105)
-    bottom.set_xticks(np.arange(0, xmax + 5, 5))
-    bottom.set_yticks(np.arange(70, 105, 5))
+    bottom.set_ylim(ymin, 100)
+    bottom.set_xticks(range(0, xmax + 1, 5))
+    bottom.set_yticks(range(ymin, 101, 5))
     for ax in fig.axes:
         ax.grid(True, alpha=0.3)
         ax.add_patch(plt.matplotlib.patches.Rectangle(

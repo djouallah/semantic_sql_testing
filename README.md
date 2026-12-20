@@ -6,7 +6,7 @@ A benchmark for general-purpose small language models (SLMs) generating DuckDB S
 
 ![Text to SQL: Duration vs Accuracy](chart.png)
 
-Each dot is one benchmark run using the simplified OSI model since April 13, 2026. The H1 (January–June) and H2 (July–December) rows share one time axis, the same accuracy scale and a single model legend. New runs add dots without replacing or averaging earlier results. Faster, more accurate runs appear toward the top left of each row.
+Each dot is one benchmark run using the simplified OSI model since April 13, 2026. The H1 (January–June) and H2 (July–December) rows share one time axis, the same accuracy scale and a single model legend. The chart shows and counts only runs averaging up to 45 seconds per question with at least 75% accuracy. Runs outside this window remain in the logs and terminal summary. Faster, more accurate runs appear toward the top left of each row.
 
 ## How It Works
 

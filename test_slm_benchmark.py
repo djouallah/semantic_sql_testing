@@ -75,10 +75,11 @@ def test_chart_splits_runs_at_july_with_shared_scales_and_colors(tmp_path, monke
     monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
     monkeypatch.setattr(plt, 'show', lambda: None)
     runs = bench.pd.DataFrame({
-        'timestamp': ['20260701_000000', '20260630_235959', '20260413_110649'],
-        'model': ['qwen', 'qwen', 'gemma'],
-        'accuracy_percent': [90, 95, 100],
-        'avg_duration_per_question': [8, 9, 42],
+        'timestamp': ['20260701_000000', '20260630_235959', '20260413_110649',
+                      '20260413_121427', '20260413_133401', '20260702_000000'],
+        'model': ['qwen', 'qwen', 'gemma', 'gemma', 'gemma', 'other'],
+        'accuracy_percent': [90, 95, 100, 75, 95, 70],
+        'avg_duration_per_question': [8, 9, 42, 45, 52.72, 3],
     })
     bench.plot_results(runs)
     fig = plt.gcf()
@@ -90,15 +91,25 @@ def test_chart_splits_runs_at_july_with_shared_scales_and_colors(tmp_path, monke
         assert first.get_shared_x_axes().joined(first, second)
         assert not first.get_xticklabels() and second.get_xticklabels()
         assert not first.spines['bottom'].get_visible()
-        assert first.get_xlim() == second.get_xlim()
-        assert first.get_ylim() == second.get_ylim()
+        assert first.get_xlim() == second.get_xlim() == (0, 45)
+        assert first.get_ylim() == second.get_ylim() == (75, 100)
+        assert '2 models, 4 runs' in fig.get_suptitle()
         points = [{tuple(xy): tuple(c.get_facecolors()[0])
                    for c in ax.collections for xy in c.get_offsets()} for ax in fig.axes]
-        assert set(points[0]) == {(9, 95), (42, 100)}
+        assert set(points[0]) == {(9, 95), (42, 100), (45, 75)}
         assert set(points[1]) == {(8, 90)}
         assert points[0][9, 95] == points[1][8, 90]
     finally:
         plt.close(fig)
+
+
+def test_chart_skips_empty_or_out_of_range_history(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
+    bench.plot_results(bench.pd.DataFrame(), show=False)
+    slow = {'model': 'slow', 'accuracy_percent': 95, 'avg_duration_per_question': 52.72}
+    bench.plot_results(bench.pd.DataFrame([slow]), show=False)
+    assert capsys.readouterr().out.count('no data after filtering') == 2
+    assert not (tmp_path / 'chart.png').exists()
 
 
 def test_cli_charts_saved_history_without_inference(tmp_path, monkeypatch, capsys):
