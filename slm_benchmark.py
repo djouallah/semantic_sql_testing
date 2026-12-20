@@ -1376,6 +1376,7 @@ def _place_non_overlapping_labels(ax, specs, obstacle_xy, xlim, ylim, *, reserve
         (14, -18, 'left', 'top'),
         (-14, -18, 'right', 'top'),
         (28, 18, 'left', 'bottom'),
+        (46, 12, 'left', 'bottom'),
         (10, -28, 'left', 'top'),
     ]
 
@@ -1674,6 +1675,15 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
                 pill_h = 1.9 * ((ylim[1] - ylim[0]) / 33.0)
                 reserved_boxes.append((arc_x - pill_w / 2, arc_y - pill_h / 2,
                                        arc_x + pill_w / 2, arc_y + pill_h / 2))
+                # Avoid placing labels across arrow shafts
+                for step_i in range(1, 10):
+                    t = step_i / 10.0
+                    # Quadratic Bezier point at t with control point C = mid + perp
+                    cx = (px_m + lx_tip) / 2.0 + rad * uy * x_scale
+                    cy = (py_m + ly_tip) / 2.0 - rad * ux * y_scale
+                    bx = (1 - t) ** 2 * px_m + 2 * (1 - t) * t * cx + t ** 2 * lx_tip
+                    by = (1 - t) ** 2 * py_m + 2 * (1 - t) * t * cy + t ** 2 * ly_tip
+                    obstacle_xy.append((bx, by))
                 obstacle_xy.append((arc_x, arc_y))
                 ax.text(
                     arc_x, arc_y, callout,

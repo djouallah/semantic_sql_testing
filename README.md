@@ -27,7 +27,7 @@ Each marker represents one benchmark run using the simplified OSI model since Ap
 |-------|-----------|------|-------------|
 | Qwen4-35B-A3B | 35B (~3B active) | Mixture of experts | UD-IQ3_XXS |
 | Qwen3.5-4B | 4B | Dense hybrid | Q4_K_M |
-| Qwen3-4B-Instruct-2507 | 4B | Dense | Q4_K_M |
+| Qwen3-4B-Instruct-2507 | 4B | Dense | UD-Q5_K_XL |
 | Gemma 4 E2B | ~2B effective | Dense with per-layer embeddings | QAT UD-Q4_K_XL |
 | Gemma 4 E4B | ~4B effective (7.5B total) | Dense with per-layer embeddings | Q4_K_M |
 | Ternary Bonsai 2 9B | 9B | Dense hybrid, derived from Qwen3.5 | Ternary Q2_0 |
@@ -67,7 +67,7 @@ python slm_benchmark.py bonsai2-9b
 python slm_benchmark.py --update qwen3-4b-instruct-2507 lfm3-1.7b
 ```
 
-The current `qwen3-4b-instruct-2507` preset uses one 8192-token slot with zero-VRAM `--spec-type ngram-cache` speculative decoding (tested on llama.cpp b13526), which accelerates repeated schema and SQL phrases directly from the semantic model prompt without extra draft weights.
+The current `qwen3-4b-instruct-2507` preset uses Unsloth's dynamic 5-bit `UD-Q5_K_XL` weights with a Q8_0 KV cache, one 8192-token slot, and zero-VRAM `--spec-type ngram-cache` speculative decoding (tested on llama.cpp b13526), which accelerates repeated schema and SQL phrases directly from the semantic model prompt without extra draft weights.
 
 The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp --spec-draft-n-max 2` (tested on llama.cpp b13526). Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
 

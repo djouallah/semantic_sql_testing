@@ -7,7 +7,7 @@
   },
   "models": {
     "qwen3-4b-instruct-2507": {
-      "model_path": "models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "model_path": "models/Qwen3-4B-Instruct-2507-UD-Q5_K_XL.gguf",
       "hf_repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
       "context_size": 8192,
       "gpu_layers": 99,
@@ -15,14 +15,16 @@
       "spec_type": "ngram-cache",
       "flash_attn": "on",
       "fit": "off",
-      "batch_size": 4096,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0",
+      "batch_size": 2048,
       "temp": 0.7,
       "top_p": 0.8,
       "top_k": 20,
       "min_p": 0.0,
       "repeat_penalty": 1.05,
       "presence_penalty": 1.5,
-      "description": "Qwen3-4B-Instruct-2507 (4-bit, ngram-cache speculative decoding, full GPU)"
+      "description": "Qwen3-4B-Instruct-2507 (UD-Q5_K_XL, ngram-cache, Q8 KV, full GPU)"
     },
     "qwen3.5-4b": {
       "model_path": "models/mtp/Qwen3.5-4B-Q4_K_M.gguf",
