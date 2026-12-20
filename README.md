@@ -1,12 +1,12 @@
 # Semantic SQL Testing
 
-A benchmark for general-purpose small language models (SLMs) generating DuckDB SQL from natural language. The system prompt is rendered from the [simplified Open Semantic Interchange (OSI) model](semantic_models/semantic_model_simplified.yaml).
+A benchmark for general-purpose small language models (SLMs) generating DuckDB SQL from natural language. The system prompt is rendered from the [ossie](semantic_models/semantic_model_simplified.yaml).
 
 ## Results
 
 ![Text to SQL: Duration vs Accuracy](chart.png)
 
-Each dot is one benchmark run using the simplified OSI model since April 13, 2026. The H1 (January–June) and H2 (July–December) rows share one time axis, the same accuracy scale and a single model legend. The chart shows and counts only runs averaging up to 45 seconds per question with at least 75% accuracy. Runs outside this window remain in the logs and terminal summary. Faster, more accurate runs appear toward the top left of each row.
+Each marker represents one benchmark run using the simplified OSI model since April 13, 2026. Each model has the same color and shape in both half-year rows and the shared legend. Repeated runs are plotted separately, not averaged. The chart shows and counts only runs averaging up to 45 seconds per question with at least 75% accuracy. Runs outside this window remain in the logs and terminal summary. Faster, more accurate runs appear toward the top left of each row.
 
 ## How It Works
 

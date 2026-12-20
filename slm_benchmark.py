@@ -1392,7 +1392,13 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
         print(f"plot_results: no data after filtering to 0-{xmax}s and {ymin}-100% accuracy")
         return
 
-    base_colors = ['#1f77b4', '#2e8b57', '#ff8c00', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf']
+    styles = [
+        ('#1f77b4', 's'), ('#2e8b57', 'o'), ('#ff8c00', '^'), ('#d62728', 'v'),
+        ('#9467bd', 'P'), ('#8c564b', 'D'), ('#e377c2', 'X'), ('#7f7f7f', '*'),
+        ('#bcbd22', 'p'), ('#17becf', 'h'),
+    ]
+    unique_models = sorted(comparison_table['model'].unique())
+    model_styles = {model: styles[i % len(styles)] for i, model in enumerate(unique_models)}
     has_all_runs = 'timestamp' in comparison_table.columns
 
     if 'semantic_model' not in comparison_table.columns:
@@ -1400,7 +1406,9 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
     else:
         comparison_table = comparison_table.fillna({'semantic_model': 'semantic_model'})
     unique_sem_models = sorted(comparison_table['semantic_model'].unique())
-    sem_markers = {s: m for s, m in zip(unique_sem_models, ['o', 'D', 's', '^', 'v'])}
+    sem_markers = {}
+    if len(unique_sem_models) > 1:
+        sem_markers = dict(zip(unique_sem_models, ['o', 'D', 's', '^', 'v']))
     subtitle = 'NVIDIA RTX A2000 Laptop  |  4 GB VRAM  |  32 GB RAM  |  llama.cpp'
 
     if has_all_runs:
@@ -1410,9 +1418,6 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
         halves = comparison_table.groupby([dates.dt.year, (dates.dt.month - 1) // 6 + 1])
         fig, panels = plt.subplots(len(halves), 1, sharex=True, sharey=True, squeeze=False,
                                    figsize=(16, max(8, 3.6 * len(halves) + 1.8)), layout='constrained')
-        unique_models = sorted(comparison_table['model'].unique())
-        model_color = {m: base_colors[i % len(base_colors)] for i, m in enumerate(unique_models)}
-
         for ax, ((year, half), runs) in zip(panels.flat, halves):
             ax.set_ylabel(f'H{half} {year}', rotation=0, ha='right', va='center',
                           fontsize=14, fontweight='bold', labelpad=12)
@@ -1421,12 +1426,14 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
             ax.spines[['top', 'right', 'left']].set_visible(False)
             ax.spines['bottom'].set_visible(ax is panels[-1, 0])
             for (model, sem), points in runs.groupby(['model', 'semantic_model']):
+                color, marker = model_styles[model]
                 ax.scatter(points['avg_duration_per_question'], points['accuracy_percent'],
-                           c=model_color[model], marker=sem_markers.get(sem, 'o'),
+                           c=color, marker=sem_markers.get(sem, marker),
                            s=85, alpha=0.8, edgecolors='black', linewidth=1, zorder=3, clip_on=False)
 
-        handles = [mlines.Line2D([], [], color=color, marker='o', linestyle='None', label=model)
-                   for model, color in model_color.items()]
+        handles = [mlines.Line2D([], [], color=color, marker='o' if sem_markers else marker,
+                                 markeredgecolor='black', alpha=0.8, linestyle='None', label=model)
+                   for model, (color, marker) in model_styles.items()]
         if len(unique_sem_models) > 1:
             handles.extend(mlines.Line2D([], [], color='grey', marker=sem_markers.get(sem, 'o'),
                                          linestyle='None', label=sem) for sem in unique_sem_models)
@@ -1442,10 +1449,10 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
         models = comparison_table['model'].tolist()
         accuracy = comparison_table['accuracy_percent'].tolist()
         avg_time = comparison_table['avg_duration_per_question'].tolist()
-        colors = (base_colors * ((len(models) // len(base_colors)) + 1))[:len(models)]
-        for i, (x, y, c, s) in enumerate(zip(avg_time, accuracy, colors, comparison_table['semantic_model'])):
-            ax.scatter(x, y, c=c, marker=sem_markers.get(s, 'o'), s=70, alpha=0.7, edgecolors='black', linewidth=2, clip_on=False)
-            ax.annotate(models[i], (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
+        for model, x, y, sem in zip(models, avg_time, accuracy, comparison_table['semantic_model']):
+            color, marker = model_styles[model]
+            ax.scatter(x, y, c=color, marker=sem_markers.get(sem, marker), s=70, alpha=0.7, edgecolors='black', linewidth=2, clip_on=False)
+            ax.annotate(model, (x, y), xytext=(5, 5), textcoords='offset points', fontsize=10)
         n_label = f'{len(models)} models'
 
     fig.suptitle(f'Text to SQL: Duration vs Accuracy ({n_label})', fontsize=19, fontweight='bold')

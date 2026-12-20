@@ -69,8 +69,9 @@ def test_retired_runs_do_not_displace_sql_or_unmarked_baseline(tmp_path, monkeyp
         assert bench.duckdb.sql("SELECT timestamp FROM results_filtered WHERE model = 'control'").fetchall() == [('20260402_123456',)]
 
 
-def test_chart_splits_runs_at_july_with_shared_scales_and_colors(tmp_path, monkeypatch):
+def test_chart_splits_runs_at_july_with_shared_scales_and_model_markers(tmp_path, monkeypatch):
     import matplotlib.pyplot as plt
+    from matplotlib.markers import MarkerStyle
 
     monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
     monkeypatch.setattr(plt, 'show', lambda: None)
@@ -94,11 +95,18 @@ def test_chart_splits_runs_at_july_with_shared_scales_and_colors(tmp_path, monke
         assert first.get_xlim() == second.get_xlim() == (0, 45)
         assert first.get_ylim() == second.get_ylim() == (75, 100)
         assert '2 models, 4 runs' in fig.get_suptitle()
-        points = [{tuple(xy): tuple(c.get_facecolors()[0])
+        points = [{tuple(xy): (tuple(c.get_facecolors()[0]), c.get_paths()[0].vertices.tolist())
                    for c in ax.collections for xy in c.get_offsets()} for ax in fig.axes]
         assert set(points[0]) == {(9, 95), (42, 100), (45, 75)}
         assert set(points[1]) == {(8, 90)}
         assert points[0][9, 95] == points[1][8, 90]
+        assert points[0][42, 100] == points[0][45, 75]
+        assert points[0][9, 95][0] != points[0][42, 100][0]
+        assert points[0][9, 95][1] != points[0][42, 100][1]
+        for handle in fig.legends[0].get_lines():
+            marker = MarkerStyle(handle.get_marker())
+            xy = {'qwen': (9, 95), 'gemma': (42, 100)}[handle.get_label()]
+            assert marker.get_path().transformed(marker.get_transform()).vertices.tolist() == points[0][xy][1]
     finally:
         plt.close(fig)
 
