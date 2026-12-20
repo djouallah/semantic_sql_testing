@@ -23,9 +23,6 @@ generate_baseline.py
 .claude/
 CLAUDE.md
 
-# Malloy
-semantic_models/tpcds.malloy
-
 # OS files
 Thumbs.db
 .DS_Store

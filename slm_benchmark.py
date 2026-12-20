@@ -5,12 +5,12 @@ import socket
 import os
 import time
 import json
-import json as _json
 import re
 import datetime
 import threading
 import pathlib
-import io
+import hashlib
+import tempfile
 import zipfile
 
 import requests
@@ -37,10 +37,11 @@ LLAMA_CPP_ENDPOINT      = "http://127.0.0.1:8080/v1/chat/completions"
 TIMEOUT_SECONDS         = None
 max_attempts            = None
 SF                      = 1
-output_dir              = r"c:\llm"
-data_dir                = r"c:\llm\data"
-test_semantic_model_url = r'c:\llm\semantic_model.txt'
-questions_url           = r'c:\llm\questions\questions.json'
+PROJECT_DIR             = pathlib.Path(__file__).resolve().parent
+output_dir              = str(PROJECT_DIR)
+data_dir                = str(PROJECT_DIR / 'data')
+test_semantic_model_url = str(PROJECT_DIR / 'semantic_models' / 'semantic_model_simplified.yaml')
+questions_url           = str(PROJECT_DIR / 'questions' / 'questions.json')
 model0                  = "claude-opus-4-6"
 enable_feedback_loop    = True
 MODEL_CONFIGS           = {}
@@ -57,12 +58,14 @@ def configure(**kwargs):
             raise ValueError(f"Unknown config key: {key}")
 
 
-def load_config(path=r'c:\llm\models_config.json'):
+def load_config(path=PROJECT_DIR / 'models_config.json'):
     """Load MODEL_CONFIGS and settings from a JSON config file."""
     with open(path, 'r', encoding='utf-8') as f:
         cfg = json.load(f)
     global MODEL_CONFIGS
     MODEL_CONFIGS = cfg.get('models', {})
+    for config in MODEL_CONFIGS.values():
+        config['model_path'] = str(pathlib.Path(path).resolve().parent / config['model_path'])
     for key, value in cfg.get('settings', {}).items():
         configure(**{key: value})
     print(f"Loaded {len(MODEL_CONFIGS)} model(s) from {path}")
@@ -121,20 +124,9 @@ def init():
     con = duckdb.connect(db_path, read_only=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # Load questions
-    try:
-        response = requests.get(questions_url)
-        response.raise_for_status()
-        questions = json.loads(response.text)
-        print("Loaded questions from GitHub.")
-    except (requests.exceptions.RequestException, json.JSONDecodeError):
-        try:
-            with open(questions_url, 'r', encoding='utf-8') as f:
-                questions = json.load(f)
-            print("Loaded questions from local path.")
-        except Exception as e2:
-            print(f"Error loading questions: {e2}")
-            questions = []
+    questions = json.loads(_read_text(questions_url))
+    if not isinstance(questions, list) or not questions:
+        raise ValueError(f"Expected a non-empty question list in {questions_url}")
 
     print(f"Database: {db_path} | Questions: {len(questions)} | SF: {SF}")
 
@@ -142,75 +134,95 @@ def init():
 # ============================================
 # llama.cpp update
 # ============================================
-LLAMA_CPP_DIR = r'c:\llm\llama'
+LLAMA_CPP_DIR = PROJECT_DIR / 'llama'
 CUDA_VERSION = '12.4'
-VERSION_FILE = os.path.join(LLAMA_CPP_DIR, 'version.txt')
+
+
+def _llama_version():
+    marker = LLAMA_CPP_DIR / 'version.txt'
+    if not marker.exists():
+        return 'unknown'
+    return f"b{int(marker.read_text().strip())}"
+
+
+def _server_executable():
+    build = LLAMA_CPP_DIR / _llama_version()
+    # Older installations unpacked the runtime directly into llama.
+    return (build if build.is_dir() else LLAMA_CPP_DIR) / 'llama-server.exe'
+
+
+def _latest_cuda_build():
+    url = 'https://api.github.com/repos/ggml-org/llama.cpp/releases'
+    while url:
+        resp = requests.get(url, timeout=30)
+        resp.raise_for_status()
+        builds = []
+        for release in resp.json():
+            tag = release['tag_name']
+            if release['draft'] or not re.fullmatch(r'b\d+', tag):
+                continue
+            assets = {a['name']: a for a in release['assets'] if a['state'] == 'uploaded'}
+            binary = f'llama-{tag}-bin-win-cuda-{CUDA_VERSION}-x64.zip'
+            runtime = f'cudart-llama-bin-win-cuda-{CUDA_VERSION}-x64.zip'
+            if binary in assets and runtime in assets:
+                builds.append((int(tag[1:]), [assets[binary], assets[runtime]]))
+        if builds:
+            return max(builds, key=lambda build: build[0])
+        url = resp.links.get('next', {}).get('url')
+    raise RuntimeError(f"No complete Windows CUDA {CUDA_VERSION} nightly found")
+
+
+def _verify_runtime(directory, version):
+    exe = directory / 'llama-server.exe'
+    def probe(flag):
+        return subprocess.check_output([str(exe), flag], cwd=directory, stderr=subprocess.STDOUT,
+                                       text=True, timeout=60)
+
+    info = probe('--version')
+    if not re.search(rf'\bb?{version}\b', info):
+        raise RuntimeError(f"Expected llama.cpp b{version}, got: {info}")
+    devices = probe('--list-devices')
+    if not re.search(r'CUDA\d+:', devices):
+        raise RuntimeError(f"No CUDA device found: {devices}")
+    print(info.strip(), devices.strip(), sep='\n')
 
 
 def update_llama_cpp():
-    """Download and install the latest llama.cpp CUDA release if newer version available."""
-    current_version = 0
-    if os.path.exists(VERSION_FILE):
-        try:
-            current_version = int(open(VERSION_FILE).read().strip())
-        except (ValueError, OSError):
-            pass
-    print(f"Current llama.cpp version: b{current_version}")
-
-    resp = requests.get('https://api.github.com/repos/ggml-org/llama.cpp/releases/latest', timeout=15)
-    resp.raise_for_status()
-    release = resp.json()
-    tag = release['tag_name']
-    latest_version = int(tag.lstrip('b'))
-    print(f"Latest llama.cpp version:  {tag}")
-
-    if current_version >= latest_version:
-        print("Already up to date.")
+    """Activate the latest complete Windows CUDA nightly only after verifying it."""
+    version, assets = _latest_cuda_build()
+    current = _llama_version()
+    print(f"Current llama.cpp: {current}; latest CUDA {CUDA_VERSION} nightly: b{version}")
+    if current != 'unknown' and int(current[1:]) >= version and _server_executable().is_file():
+        _verify_runtime(_server_executable().parent, int(current[1:]))
         return
 
-    assets = {a['name']: a for a in release['assets']}
-    bin_name = f'llama-{tag}-bin-win-cuda-{CUDA_VERSION}-x64.zip'
-    cudart_name = f'cudart-llama-bin-win-cuda-{CUDA_VERSION}-x64.zip'
-
-    if bin_name not in assets:
-        print(f"Asset '{bin_name}' not found. Available CUDA assets:")
-        for name in sorted(assets):
-            if 'cuda' in name.lower():
-                print(f"  {name}")
-        return
-
-    for proc in psutil.process_iter(['pid', 'name']):
-        try:
-            if proc.name().lower() == 'llama-server.exe':
-                print(f"Stopping running llama-server (PID {proc.pid})...")
-                proc.kill()
-                proc.wait(timeout=10)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-
-    os.makedirs(LLAMA_CPP_DIR, exist_ok=True)
-
-    def download_and_extract(asset_name):
-        asset = assets[asset_name]
-        size_mb = asset['size'] // (1024 * 1024)
-        print(f"Downloading {asset_name} ({size_mb} MB)...")
-        dl = requests.get(asset['browser_download_url'], stream=True, timeout=300)
-        dl.raise_for_status()
-        buf = io.BytesIO()
-        for chunk in dl.iter_content(chunk_size=65536):
-            buf.write(chunk)
-        buf.seek(0)
-        with zipfile.ZipFile(buf) as zf:
-            zf.extractall(LLAMA_CPP_DIR)
-        print(f"  Extracted {len(zf.namelist())} files")
-
-    download_and_extract(bin_name)
-    if cudart_name in assets:
-        download_and_extract(cudart_name)
-
-    with open(VERSION_FILE, 'w') as f:
-        f.write(str(latest_version))
-    print(f"Updated successfully: b{current_version} -> b{latest_version}")
+    LLAMA_CPP_DIR.mkdir(exist_ok=True)
+    target = LLAMA_CPP_DIR / f'b{version}'
+    with tempfile.TemporaryDirectory(dir=LLAMA_CPP_DIR) as tmp:
+        stage = pathlib.Path(tmp)
+        if target.exists():
+            _verify_runtime(target, version)
+        else:
+            build = stage / 'build'
+            for asset in assets:
+                print(f"Downloading {asset['name']}...")
+                digest = hashlib.sha256()
+                with tempfile.TemporaryFile(dir=stage) as archive:
+                    with requests.get(asset['browser_download_url'], stream=True, timeout=300) as dl:
+                        dl.raise_for_status()
+                        for chunk in dl.iter_content(chunk_size=8 * 1024 * 1024):
+                            archive.write(chunk)
+                            digest.update(chunk)
+                    if archive.tell() != asset['size'] or asset['digest'] != 'sha256:' + digest.hexdigest():
+                        raise ValueError(f"Invalid size or checksum for {asset['name']}")
+                    with zipfile.ZipFile(archive) as zf:
+                        zf.extractall(build)
+            _verify_runtime(build, version)
+            build.rename(target)
+        marker = stage / 'version.txt'
+        marker.write_text(str(version), encoding='ascii')
+        marker.replace(LLAMA_CPP_DIR / 'version.txt')
+    print(f"Activated llama.cpp b{version}")
 
 
 # ============================================
@@ -222,16 +234,20 @@ def is_port_in_use(port):
 
 
 def kill_process_on_port(port):
-    for proc in psutil.process_iter(['pid', 'name']):
-        try:
-            for conn in proc.net_connections():
-                if conn.laddr.port == port:
-                    print(f"Killing existing process on port {port}: {proc.name()} (PID: {proc.pid})")
-                    proc.kill()
-                    time.sleep(2)
-                    return True
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            pass
+    try:
+        connections = psutil.net_connections()
+    except (psutil.AccessDenied, AttributeError):
+        connections = []
+    for conn in connections:
+        if conn.laddr.port == port and conn.pid:
+            try:
+                proc = psutil.Process(conn.pid)
+                print(f"Killing existing process on port {port}: {proc.name()} (PID: {conn.pid})")
+                proc.kill()
+                time.sleep(2)
+                return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
     return False
 
 
@@ -258,13 +274,17 @@ def download_model_if_missing(model_name):
         r.raise_for_status()
         total = int(r.headers.get('content-length', 0))
         downloaded = 0
-        with open(model_path, 'wb') as f:
+        partial = pathlib.Path(model_path + '.part')
+        with partial.open('wb') as f:
             for chunk in r.iter_content(chunk_size=8 * 1024 * 1024):
                 f.write(chunk)
                 downloaded += len(chunk)
                 if total:
                     pct = downloaded / total * 100
                     print(f"\r  Progress: {pct:.1f}% ({downloaded // 1024 // 1024} / {total // 1024 // 1024} MB)", end='', flush=True)
+        if not downloaded or (total and downloaded != total):
+            raise IOError(f"Incomplete model download: {downloaded} of {total} bytes")
+        partial.replace(model_path)
     print(f"\nDownload complete: {model_path}")
 
 
@@ -293,8 +313,8 @@ def start_server(model_name):
     print(f"Jinja Template: {'Enabled' if selected_config.get('jinja') else 'Disabled'}")
     if 'reasoning_budget' in selected_config:
         print(f"Reasoning Budget: {selected_config['reasoning_budget']}")
-    if 'enable_thinking' in selected_config:
-        print(f"Enable Thinking (chat template): {selected_config['enable_thinking']}")
+    if 'reasoning' in selected_config:
+        print(f"Reasoning: {selected_config['reasoning']}")
 
     sampling_params = []
     for p in ['temp', 'top_p', 'top_k', 'min_p', 'repeat_penalty', 'presence_penalty']:
@@ -304,15 +324,13 @@ def start_server(model_name):
         print(f"Sampling: {', '.join(sampling_params)}")
 
     if llama_server_process:
-        print("\nStopping existing server...")
-        llama_server_process.terminate()
-        llama_server_process.wait()
+        stop_server()
 
     if is_port_in_use(8080):
-        kill_process_on_port(8080)
+        raise RuntimeError("Port 8080 is in use. Stop the other server before benchmarking.")
 
     cmd = [
-        r'c:\llm\llama\llama-server.exe',
+        str(_server_executable()),
         '-m', selected_config['model_path'],
         '-c', str(selected_config['context_size']),
         '-n', '-1',
@@ -338,9 +356,10 @@ def start_server(model_name):
     if fit:
         cmd.extend(['--fit', 'on' if fit is True else str(fit)])
 
+    if 'reasoning' in selected_config:
+        cmd.extend(['--reasoning', str(selected_config['reasoning'])])
+
     server_env = os.environ.copy()
-    if 'enable_thinking' in selected_config and not selected_config.get('chat_template_file'):
-        server_env['LLAMA_CHAT_TEMPLATE_KWARGS'] = _json.dumps({"enable_thinking": selected_config['enable_thinking']})
 
     if 'batch_size' in selected_config:
         cmd.extend(['-b', str(selected_config['batch_size'])])
@@ -371,28 +390,26 @@ def start_server(model_name):
 
     log_path = os.path.join(output_dir, 'llama_server.log')
     print(f"   Log: {log_path}")
-    _log_file = open(log_path, 'w', encoding='utf-8')
-    llama_server_process = subprocess.Popen(
-        cmd,
-        stdout=_log_file,
-        stderr=_log_file,
-        env=server_env
-    )
+    with open(log_path, 'w', encoding='utf-8') as log_file:
+        llama_server_process = subprocess.Popen(
+            cmd, stdout=log_file, stderr=log_file, env=server_env
+        )
 
     print("Waiting for server to start...")
     for i in range(120):
+        if llama_server_process.poll() is not None:
+            raise RuntimeError(f"llama-server exited ({llama_server_process.returncode}); see {log_path}")
         try:
             resp = requests.get("http://127.0.0.1:8080/health", timeout=2)
             if resp.status_code == 200:
                 print("Server is ready!")
                 return True
-        except requests.exceptions.ConnectionError:
+        except (requests.ConnectionError, requests.Timeout):
             pass
         print(".", end="", flush=True)
         time.sleep(1)
 
-    print("\nServer failed to start within 120 seconds!")
-    return False
+    raise TimeoutError(f"llama-server did not become ready; see {log_path}")
 
 
 def stop_server():
@@ -403,11 +420,6 @@ def stop_server():
         llama_server_process.wait()
         llama_server_process = None
         print("Server stopped.")
-    else:
-        if kill_process_on_port(8080):
-            print("Killed server on port 8080.")
-        else:
-            print("No server running.")
 
 
 # ============================================
@@ -488,46 +500,42 @@ def _yaml_to_system_prompt(parsed: dict) -> str:
     return "\n".join(lines)
 
 
-def load_semantic_model(url_or_path: str) -> str:
-    """Load semantic model from a URL or local file path.
-
-    Supports plain .txt files and OSI v0.1.1 .yaml files.
-    YAML files are converted to a system prompt via _yaml_to_system_prompt().
-    """
-    raw = ""
-    try:
-        resp = requests.get(url_or_path)
+def _read_text(url_or_path):
+    if str(url_or_path).startswith(('https://', 'http://')):
+        resp = requests.get(url_or_path, timeout=30)
         resp.raise_for_status()
-        raw = resp.text.strip()
-    except requests.RequestException:
-        try:
-            with open(url_or_path, 'r', encoding='utf-8') as f:
-                raw = f.read().strip()
-        except Exception as e:
-            return f"Error loading system prompt: {e}"
+        return resp.text
+    return pathlib.Path(url_or_path).read_text(encoding='utf-8')
 
-    if url_or_path.endswith('.yaml') or url_or_path.endswith('.yml') or raw.startswith('version:'):
-        try:
-            parsed = yaml.safe_load(raw)
-            return _yaml_to_system_prompt(parsed)
-        except Exception as e:
-            return f"Error parsing YAML semantic model: {e}"
 
-    return raw
+def load_semantic_model(url_or_path: str) -> str:
+    """Render OSI YAML or read a plain-text SQL prompt from a file or URL."""
+    path = str(url_or_path).split('?', 1)[0]
+    if path.lower() in ('malloy', 'boring') or path.lower().endswith('.malloy'):
+        raise ValueError("Expected an OSI YAML file or a plain-text SQL prompt")
+    prompt = _read_text(url_or_path).strip()
+    if path.lower().endswith(('.yaml', '.yml')) or prompt.startswith('version:'):
+        parsed = yaml.safe_load(prompt)
+        models = parsed.get('semantic_model') if isinstance(parsed, dict) else None
+        if not isinstance(models, list) or not models or not isinstance(models[0], dict):
+            raise ValueError(f"Expected an OSI semantic_model list in {url_or_path}")
+        prompt = _yaml_to_system_prompt(parsed)
+    if not prompt.strip():
+        raise ValueError(f"Empty SQL prompt: {url_or_path}")
+    return prompt
 
 
 # ============================================
 # LLM interaction
 # ============================================
-def get_ai_response(user_message, model_name, endpoint=None):
+def get_ai_response(user_message, model_name, endpoint=None, *, system_prompt=None):
     """Generate SQL query using llama.cpp server."""
     if endpoint is None:
         endpoint = LLAMA_CPP_ENDPOINT
     user_message = str(user_message)
 
-    system_prompt = load_semantic_model(test_semantic_model_url)
-    if system_prompt.startswith("Error"):
-        return system_prompt
+    if system_prompt is None:
+        system_prompt = load_semantic_model(test_semantic_model_url)
 
     try:
         headers = {'Content-Type': 'application/json'}
@@ -551,7 +559,7 @@ def get_ai_response(user_message, model_name, endpoint=None):
         _token_accumulator["generation_ms"] += timings.get('predicted_ms', 0.0)
 
         if not generated_text:
-            return f"No content received from llama.cpp server. Response: {data}"
+            return "Error: No content received from llama.cpp server"
 
     except requests.RequestException as e:
         return f"Error connecting to llama.cpp server at {endpoint}: {e}"
@@ -583,7 +591,8 @@ def get_ai_response(user_message, model_name, endpoint=None):
     return cleaned_text
 
 
-def get_feedback_response(original_question, sql_query, query_results, model_name, sql_error=None, conversation_history=None, endpoint=None):
+def get_feedback_response(original_question, sql_query, query_results, model_name, sql_error=None,
+                          conversation_history=None, endpoint=None, *, system_prompt=None):
     """Get LLM feedback on a SQL query.
 
     If sql_error is provided: the SQL failed — ask the model to fix it.
@@ -646,9 +655,8 @@ RESULTS:
 If the results correctly answer the question, respond with: RESULTS_CORRECT
 Otherwise, return only a revised SQL query (no explanation, no markdown)."""
 
-    system_prompt = load_semantic_model(test_semantic_model_url)
-    if system_prompt.startswith("Error"):
-        return system_prompt
+    if system_prompt is None:
+        system_prompt = load_semantic_model(test_semantic_model_url)
 
     messages = [{'role': 'system', 'content': system_prompt}]
     if conversation_history:
@@ -674,13 +682,13 @@ Otherwise, return only a revised SQL query (no explanation, no markdown)."""
         _token_accumulator["generation_ms"] += timings.get('predicted_ms', 0.0)
 
         if not generated_text:
-            return f"No feedback received from llama.cpp server"
+            return "Error: No feedback received from llama.cpp server"
 
-    except Exception as e:
+    except (requests.RequestException, KeyError, IndexError, TypeError) as e:
         return f"Error in feedback loop: {e}"
 
     if not isinstance(generated_text, str):
-        return "Invalid feedback response type"
+        return "Error: Invalid feedback response type"
 
     cleaned_text = generated_text
     cleaned_text = re.sub(r'<\|[^|]*\|>', '', cleaned_text).strip()
@@ -787,8 +795,13 @@ def execute_sql_with_retry(query, test_model):
 # ============================================
 # Test runner
 # ============================================
-def ask_question(questions_list, test_model, model_config=None):
+def ask_question(questions_list, test_model, model_config=None, *, system_prompt=None, semantic_model=None):
     """Process questions and generate SQL queries using llama.cpp server."""
+    if semantic_model is None:
+        semantic_model = test_semantic_model_url
+    if system_prompt is None:
+        system_prompt = load_semantic_model(semantic_model)
+    build = _llama_version()
     results_data = []
     for i, x in enumerate(questions_list):
         print(f"Question {i+1}: {x}")
@@ -797,16 +810,20 @@ def ask_question(questions_list, test_model, model_config=None):
         start_time = time.time()
         llm_elapsed = 0.0
         try:
-            t0 = time.time(); sql_query_or_error = get_ai_response(x, test_model); llm_elapsed += time.time() - t0
+            t0 = time.time()
+            sql_query_or_error = get_ai_response(x, test_model, system_prompt=system_prompt)
+            llm_elapsed += time.time() - t0
             query_result_data_json = []
             attempts_count = None
             error_details = None
+            server_errors = []
             feedback_iterations = 0
             final_sql_query = sql_query_or_error
 
             if sql_query_or_error is None or sql_query_or_error.startswith("Error"):
                 error_message = sql_query_or_error if sql_query_or_error is not None else "AI response was None"
                 error_details = f"AI Error: {error_message}"
+                server_errors.append(error_message)
                 result_row_count = 0
             else:
                 current_query = sql_query_or_error
@@ -824,10 +841,12 @@ def ask_question(questions_list, test_model, model_config=None):
                         error_details = f"Execution Error: {sql_error}"
                         break
                     t0 = time.time()
-                    fix_response = get_feedback_response(x, current_query, None, test_model, sql_error=sql_error)
+                    fix_response = get_feedback_response(x, current_query, None, test_model,
+                                                         sql_error=sql_error, system_prompt=system_prompt)
                     llm_elapsed += time.time() - t0
                     feedback_iterations += 1
                     if fix_response.startswith("Error"):
+                        server_errors.append(fix_response)
                         error_details = f"Execution Error: {sql_error}"
                         break
                     current_query = fix_response.strip()
@@ -838,10 +857,13 @@ def ask_question(questions_list, test_model, model_config=None):
                 # Phase 2: confirm results once — if model revises, run new SQL and accept it
                 if current_result is not None and enable_feedback_loop:
                     t0 = time.time()
-                    confirm_response = get_feedback_response(x, current_query, current_result, test_model)
+                    confirm_response = get_feedback_response(x, current_query, current_result, test_model,
+                                                             system_prompt=system_prompt)
                     llm_elapsed += time.time() - t0
                     feedback_iterations += 1
-                    if "RESULTS_CORRECT" not in confirm_response.upper() and not confirm_response.startswith("Error"):
+                    if confirm_response.startswith("Error"):
+                        server_errors.append(confirm_response)
+                    elif "RESULTS_CORRECT" not in confirm_response.upper():
                         revised_df, revised_error = execute_sql_once(confirm_response.strip())
                         if not revised_error:
                             current_query = confirm_response.strip()
@@ -862,6 +884,8 @@ def ask_question(questions_list, test_model, model_config=None):
                     result_row_count = 0
 
             end_time = time.time()
+            for message in server_errors:
+                print(f"Q{i+1} server error: {message}")
             duration = round(end_time - start_time, 2)
             exec_elapsed = duration - llm_elapsed
             completion_tokens = _token_accumulator["completion_tokens"]
@@ -871,7 +895,8 @@ def ask_question(questions_list, test_model, model_config=None):
             results_data.append({
                 "model": test_model,
                 "SF": SF,
-                "semantic_model": os.path.splitext(os.path.basename(test_semantic_model_url))[0],
+                "semantic_model": pathlib.Path(semantic_model).stem,
+                "llama_cpp_version": build,
                 "timestamp": timestamp,
                 "nbr": i + 1,
                 "question": x,
@@ -885,6 +910,7 @@ def ask_question(questions_list, test_model, model_config=None):
                 "result": query_result_data_json,
                 "result_count": result_row_count,
                 "error_details": error_details,
+                "server_errors": server_errors,
                 "model_config": model_config
             })
         except Exception as _e:
@@ -1033,10 +1059,11 @@ def compare_query_results(ref_sql, model_sql, connection, rtol=0.005):
 
 def display_side_by_side(nbr, model1, model2):
     """Display results from two models side by side for a given question."""
-    print(f"question {nbr} : " + duckdb.sql(f" select question from results_filtered where nbr = {nbr}  ").fetchone()[0])
+    print(f"question {nbr} : " + duckdb.execute("SELECT question FROM results_filtered WHERE nbr = ?", [nbr]).fetchone()[0])
     try:
-        sql_query1 = duckdb.sql(f""" select sql_query from results_filtered where nbr = {nbr} and model = '{model1}' """).fetchone()[0]
-        sql_query2 = duckdb.sql(f""" select sql_query from results_filtered where nbr = {nbr} and model = '{model2}' """).fetchone()[0]
+        query = "SELECT sql_query FROM results_filtered WHERE nbr = ? AND model = ?"
+        sql_query1 = duckdb.execute(query, [nbr, model1]).fetchone()[0]
+        sql_query2 = duckdb.execute(query, [nbr, model2]).fetchone()[0]
         df1 = con.sql(sql_query1).df()
         df2 = con.sql(sql_query2).df()
         side_by_side = pd.concat([df1, df2], axis=1, keys=[model1, model2])
@@ -1053,39 +1080,44 @@ def display_side_by_side(nbr, model1, model2):
         print(f"Error executing query for nbr {nbr}: {e}")
 
 
+def _sql_runs(model_name=None, since=None):
+    """Yield SQL runs newest first, including older logs without semantic model metadata."""
+    log_dir = pathlib.Path(output_dir) / 'log'
+    for path in sorted(log_dir.glob('*.json'), reverse=True):
+        if path.stem.lower().endswith(('_malloy', '_boring')):
+            continue
+        if model_name and model_name not in path.stem:
+            continue
+        if since and path.name[:15] < since and model0 not in path.stem:
+            continue
+        with path.open(encoding='utf-8') as fh:
+            rows = json.load(fh)
+        if not rows or str(rows[0].get('SF')) != str(SF):
+            continue
+        if model_name and rows[0]['model'] != model_name:
+            continue
+        if any(r.get('semantic_model') in ('malloy', 'boring') for r in rows):
+            continue
+        yield rows
+
+
 def analyze_results():
-    """Load and analyze test results, validate each model's answers against baseline."""
-    log_path = os.path.join(output_dir, 'log', '*.json')
+    """Validate the latest SQL run of each model against the baseline."""
     baseline = model0
+    columns = ['model', 'timestamp', 'nbr', 'question', 'sql_query', 'error_details',
+               'duration_s', 'feedback_iterations']
+    latest = {}
+    for rows in _sql_runs():
+        model = rows[0]['model']
+        if model not in latest or rows[0]['timestamp'] > latest[model][0]['timestamp']:
+            latest[model] = [{key: r.get(key) for key in columns} for r in rows]
+    if baseline not in latest:
+        raise ValueError(f"No SQL baseline found for {baseline} at SF={SF}")
 
-    all_models_query = duckdb.sql(f"""
-        SELECT DISTINCT model
-        FROM read_json_auto('{log_path}', union_by_name=true, ignore_errors=true)
-        WHERE SF = '{SF}'
-        AND timestamp = (SELECT MAX(timestamp) FROM read_json_auto('{log_path}', union_by_name=true, ignore_errors=true) r2 WHERE r2.model = read_json_auto.model AND r2.SF = '{SF}')
-        ORDER BY model
-    """).df()
+    latest_rows = pd.DataFrame([row for run in latest.values() for row in run])
+    duckdb.sql("CREATE OR REPLACE TEMP TABLE results_filtered AS SELECT * FROM latest_rows")
 
-    available_models = all_models_query['model'].tolist()
-    models_sql_filter = "', '".join(available_models)
-
-    duckdb.sql(f"""
-        CREATE OR REPLACE VIEW results_all AS
-        SELECT *
-        FROM read_json_auto('{log_path}', union_by_name=true, ignore_errors=true)
-        WHERE model in ('{models_sql_filter}') and SF = '{SF}'
-    """)
-    duckdb.sql(f"""
-        CREATE OR REPLACE TEMP TABLE results_filtered AS
-        SELECT * FROM results_all
-        WHERE timestamp = (SELECT max(timestamp) FROM results_all r2 WHERE r2.model = results_all.model)
-    """)
-    try:
-        duckdb.sql("SELECT feedback_iterations FROM results_filtered LIMIT 1")
-    except Exception:
-        duckdb.sql("ALTER TABLE results_filtered ADD COLUMN feedback_iterations INTEGER DEFAULT 0")
-
-    eval_models = [m for m in available_models if m != baseline]
+    eval_models = sorted(set(latest) - {baseline})
     print(f"Evaluating {len(eval_models)} models: {', '.join(eval_models)}")
 
     ref_queries = duckdb.sql(f"""
@@ -1268,38 +1300,22 @@ def _compare_stored_results(ref_result, model_result, rtol=0.005):
 
 def analyze_all_runs(date=None):
     """Load and score ALL historical runs using stored results (no SQL re-execution)."""
-    import glob as _glob
-    from collections import defaultdict
-
-    baseline = model0
-
-    # Load all log files directly — stored results are already there, no need to re-run SQL
-    all_records = []
-    for f in _glob.glob(os.path.join(output_dir, 'log', '*.json')):
-        with open(f, 'r', encoding='utf-8') as fh:
-            all_records.extend(json.load(fh))
-    all_records = [r for r in all_records if str(r.get('SF', '')) == str(SF)]
-
-    # Build baseline reference map (latest run) — always from full history
-    baseline_records = [r for r in all_records if r.get('model') == baseline]
-    latest_ts = max(r['timestamp'] for r in baseline_records)
+    baseline_records = next(_sql_runs(model0), None)
+    if not baseline_records:
+        raise ValueError(f"No SQL baseline found for {model0} at SF={SF}")
     ref_map = {
         r['nbr']: r.get('result', [])
         for r in baseline_records
-        if r['timestamp'] == latest_ts
-        and not r.get('error_details')
+        if not r.get('error_details')
     }
 
-    # Group model runs by (model, timestamp)
     date_prefix = date.replace('-', '') if date is not None else None
-    runs = defaultdict(list)
-    for r in all_records:
-        if r.get('model') != baseline:
-            if date_prefix is None or str(r.get('timestamp', '')) >= date_prefix:
-                runs[(r['model'], r['timestamp'])].append(r)
-
     all_summaries = []
-    for (run_model, run_ts), records in sorted(runs.items()):
+    for records in _sql_runs(since=date_prefix):
+        run_model = records[0]['model']
+        run_ts = records[0]['timestamp']
+        if run_model == model0 or (date_prefix and run_ts < date_prefix):
+            continue
         scores = []
         for r in records:
             if r.get('error_details'):
@@ -1316,19 +1332,24 @@ def analyze_all_runs(date=None):
         n_correct = sum(s['correct'] for s in scores)
         n_total = len(scores)
         tps_values = [s['tokens_per_s'] for s in scores if s['tokens_per_s']]
-        sem_model = records[0].get('semantic_model', 'semantic_model') or 'semantic_model'
+        sem_model = records[0].get('semantic_model') or 'unmarked'
         sem_model = os.path.splitext(sem_model)[0]
         all_summaries.append({
             'model': run_model,
             'timestamp': run_ts,
             'semantic_model': sem_model,
+            'llama_cpp_version': records[0].get('llama_cpp_version'),
+            'correct': n_correct,
+            'questions': n_total,
+            'server_errors': sum(len(r['server_errors']) if 'server_errors' in r
+                                 else str(r.get('error_details')).startswith('AI Error:') for r in records),
             'accuracy_percent': round(n_correct / max(n_total, 1) * 100, 1),
             'avg_duration_per_question': round(sum(s['duration_s'] for s in scores) / max(n_total, 1), 2),
             'avg_tokens_per_s': round(sum(tps_values) / len(tps_values), 1) if tps_values else None,
             'avg_completion_tokens': round(sum(s['completion_tokens'] for s in scores) / max(n_total, 1), 1),
         })
 
-    return pd.DataFrame(all_summaries)
+    return pd.DataFrame(sorted(all_summaries, key=lambda r: (r['model'], r['timestamp'])))
 
 
 def plot_results(comparison_table, models=None, semantic_model=None):
@@ -1404,12 +1425,7 @@ def plot_results(comparison_table, models=None, semantic_model=None):
 
     plt.xlabel('Avg Duration (seconds) - lower is better', fontsize=12, fontweight='bold')
     plt.ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    llama_version = 'unknown'
-    try:
-        llama_version = 'b' + open(r'c:\llm\llama\version.txt').read().strip()
-    except Exception:
-        pass
-    plt.title(f'Text to SQL: Duration vs Accuracy ({n_label})\n(NVIDIA RTX 2000 Mobile, 4GB VRAM, 32GB RAM, llama.cpp {llama_version})', fontsize=14, fontweight='bold')
+    plt.title(f'Text to SQL: Duration vs Accuracy ({n_label})\n(NVIDIA RTX A2000 Laptop, 4GB VRAM, 32GB RAM, llama.cpp)', fontsize=14, fontweight='bold')
     import numpy as np
     xmax = max(np.ceil(max(all_times) / 5) * 5, 5)
     plt.xlim(0, xmax)
@@ -1483,11 +1499,7 @@ def plot_model_history(all_runs, model_name):
 
     ax.set_xlabel('Avg Duration (seconds) - lower is better', fontsize=12, fontweight='bold')
     ax.set_ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    llama_version = 'unknown'
-    try:
-        llama_version = 'b' + open(r'c:\llm\llama\version.txt').read().strip()
-    except Exception:
-        pass
+    llama_version = _llama_version()
     ax.set_title(f'{model_name} — History ({n} runs)\n(NVIDIA RTX 2000 Mobile, 4GB VRAM, llama.cpp {llama_version})',
                  fontsize=13, fontweight='bold')
     ax.set_xlim(0, 60)
@@ -1512,18 +1524,10 @@ def plot_tokens(model_name):
     """Bar chart of completion tokens per question for the latest run of a model."""
     import matplotlib.pyplot as plt
     import numpy as np
-    import glob as _glob
-
-    # Find latest log file for this model
-    pattern = os.path.join(output_dir, 'log', f'*_{model_name}.json')
-    files = sorted(_glob.glob(pattern))
-    if not files:
+    records = next(_sql_runs(model_name), None)
+    if not records:
         print(f'No log files found for model: {model_name}')
         return
-    log_path = files[-1]
-
-    with open(log_path, 'r', encoding='utf-8') as fh:
-        records = json.load(fh)
 
     records = sorted(records, key=lambda r: r.get('nbr', 0))
     labels = [f"Q{r['nbr']}" for r in records]
@@ -1541,7 +1545,7 @@ def plot_tokens(model_name):
     ax.set_xticks(x)
     ax.set_xticklabels(labels, fontsize=9)
     ax.set_ylabel('Completion Tokens', fontsize=12, fontweight='bold')
-    ts = os.path.basename(log_path)[:13]
+    ts = records[0]['timestamp']
     ax.set_title(f'Completion Tokens per Question — {model_name} ({ts})', fontsize=13, fontweight='bold')
     ax.grid(True, axis='y', alpha=0.3)
 
@@ -1593,11 +1597,7 @@ def plot_tokens_per_s(comparison_table):
 
     plt.xlabel('Avg Tokens/s - higher is better', fontsize=12, fontweight='bold')
     plt.ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    llama_version = 'unknown'
-    try:
-        llama_version = 'b' + open(r'c:\llm\llama\version.txt').read().strip()
-    except Exception:
-        pass
+    llama_version = _llama_version()
     plt.title(f'Text to SQL: Tokens/s vs Accuracy ({n_label})\n(NVIDIA RTX 2000 Mobile, 4GB VRAM, 32GB RAM, llama.cpp {llama_version})', fontsize=14, fontweight='bold')
     plt.grid(True, alpha=0.3)
     plt.xlim(0, max(all_tps) * 1.1 if all_tps and max(all_tps) > 0 else 10)
@@ -1606,377 +1606,23 @@ def plot_tokens_per_s(comparison_table):
     plt.show()
 
 
-MALLOY_SYSTEM_PROMPT_PATH = r'c:\llm\system_prompts\malloy_prompts.txt'
-MALLOY_MODEL_PATH         = r'c:\llm\semantic_models\semantic_model.malloy'
-MALLOY_CLI                = r'C:\Users\mdjouallah\AppData\Roaming\npm\malloy-cli.cmd'
-
-BORING_SYSTEM_PROMPT_PATH = r'c:\llm\system_prompts\boring_prompts.txt'
-BORING_YAML_PATH          = r'c:\llm\semantic_models\semantic_model_boring.yaml'
-
-
-def _malloy_system_prompt():
-    with open(MALLOY_SYSTEM_PROMPT_PATH, 'r', encoding='utf-8') as f:
-        return f.read().strip()
-
-
-def _get_ai_malloy_query(user_message, model_name, endpoint=None):
-    """Ask the LLM to generate a Malloy query."""
-    if endpoint is None:
-        endpoint = LLAMA_CPP_ENDPOINT
-    try:
-        headers = {'Content-Type': 'application/json'}
-        payload = {
-            'model': model_name,
-            'messages': [
-                {'role': 'system', 'content': _malloy_system_prompt()},
-                {'role': 'user',   'content': str(user_message)},
-            ],
-            'stream': False,
-        }
-        response = requests.post(endpoint, headers=headers, json=payload, timeout=TIMEOUT_SECONDS)
-        response.raise_for_status()
-        data = response.json()
-        message = data.get('choices', [{}])[0].get('message', {})
-        generated_text = message.get('content', '') or message.get('reasoning_content', '')
-
-        timings = data.get('timings', {})
-        usage   = data.get('usage', {})
-        _token_accumulator["completion_tokens"] += usage.get('completion_tokens', 0) or timings.get('predicted_n', 0)
-        _token_accumulator["generation_ms"]     += timings.get('predicted_ms', 0.0)
-
-        if not generated_text:
-            return f"Error: No content received. Response: {data}"
-    except Exception as e:
-        return f"Error: {e}"
-
-    # Strip think tags and code fences
-    text = re.sub(r'<think>.*?</think>', '', generated_text, flags=re.DOTALL | re.IGNORECASE).strip()
-    text = re.sub(r'.*?</think>', '', text, flags=re.DOTALL | re.IGNORECASE).strip()
-    blocks = re.findall(r'```(?:malloy)?\s*([\s\S]*?)\s*```', text, flags=re.IGNORECASE)
-    if blocks:
-        text = blocks[-1].strip()
-    return text.strip()
-
-
-def _execute_malloy_query(query_text):
-    """Run a Malloy query via malloy-cli. Returns (df_or_error, query_text)."""
-    import subprocess
-    query_text = re.sub(r'^\s*run\s*:\s*', '', query_text).strip()
-    query_text = ' '.join(query_text.split())
-    try:
-        result = subprocess.run(
-            [MALLOY_CLI, 'run', MALLOY_MODEL_PATH, query_text],
-            capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
-        )
-        if result.returncode != 0:
-            return f"Malloy error: {result.stderr.strip()}", query_text
-        clean = re.sub(r'\x1b\[[0-9;]*m', '', result.stdout)
-        rows = json.loads(clean)
-        return pd.DataFrame(rows), query_text
-    except subprocess.TimeoutExpired:
-        return "Malloy error: timeout", query_text
-    except Exception as e:
-        return f"Malloy error: {e}", query_text
-
-
-def ask_question_malloy(questions_list, test_model):
-    """Malloy variant: LLM generates Malloy queries executed via malloy-cli."""
-    results_data = []
-    for i, x in enumerate(questions_list):
-        print(f"Question {i+1}: {x}")
-        _token_accumulator["completion_tokens"] = 0
-        _token_accumulator["generation_ms"] = 0.0
-        start_time = time.time()
-        llm_elapsed = 0.0
-        exec_elapsed = 0.0
-
-        t0 = time.time(); query_text = _get_ai_malloy_query(x, test_model); llm_elapsed += time.time() - t0
-        error_details = None
-        attempts_count = 1
-        final_query = query_text
-        query_result_data_json = []
-        result_row_count = 0
-
-        if query_text.startswith("Error"):
-            error_details = f"AI Error: {query_text}"
-        else:
-            t0 = time.time(); result, final_query = _execute_malloy_query(query_text); exec_elapsed += time.time() - t0
-
-            while isinstance(result, str) and attempts_count < max_attempts:
-                attempts_count += 1
-                retry_msg = (
-                    f"The following Malloy query failed:\n{final_query}\n"
-                    f"Error: {result}\n"
-                    f"Fix the query and return ONLY the corrected Malloy query.\n"
-                    f"Common mistakes to check:\n"
-                    f"- order_by must use bare field names, NEVER dot notation: use 'i_product_name' not 'item.i_product_name'\n"
-                    f"- group_by can use dot notation (item.i_product_name) but order_by cannot\n"
-                    f"- query must be a single line"
-                )
-                t0 = time.time(); query_text = _get_ai_malloy_query(retry_msg, test_model); llm_elapsed += time.time() - t0
-                t0 = time.time(); result, final_query = _execute_malloy_query(query_text); exec_elapsed += time.time() - t0
-
-            if isinstance(result, pd.DataFrame):
-                display(result)
-                query_result_data_json = result.to_dict('records')
-                result_row_count = len(result)
-            else:
-                print(f"Execution: FAILED — {result}")
-                error_details = f"Execution Error: {result}"
-
-        end_time = time.time()
-        duration = round(end_time - start_time, 2)
-        completion_tokens = _token_accumulator["completion_tokens"]
-        generation_s = round(_token_accumulator["generation_ms"] / 1000, 2)
-        tokens_per_s = round(completion_tokens / generation_s, 1) if generation_s > 0 else None
-        print(f" ### LLM: {llm_elapsed:.1f}s | Exec: {exec_elapsed:.1f}s | Total: {duration:.1f}s ###")
-        results_data.append({
-            "model":             test_model,
-            "SF":                SF,
-            "semantic_model":    "malloy",
-            "timestamp":         timestamp,
-            "nbr":               i + 1,
-            "question":          x,
-            "duration_s":        duration,
-            "completion_tokens": completion_tokens,
-            "generation_s":      generation_s,
-            "tokens_per_s":      tokens_per_s,
-            "sql_query":         final_query,
-            "attempts":          attempts_count,
-            "feedback_iterations": 0,
-            "result":            query_result_data_json,
-            "result_count":      result_row_count,
-            "error_details":     error_details,
-        })
-
-    log_dir = os.path.join(output_dir, "log")
-    os.makedirs(log_dir, exist_ok=True)
-    sanitized_model = re.sub(r'[\\/*?:"<>|]', '_', test_model)
-    output_filename = f"{timestamp}_{sanitized_model}_malloy.json"
-    output_path = os.path.join(log_dir, output_filename)
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(results_data, f, indent=4)
-        f.flush()
-        os.fsync(f.fileno())
-    return f"Malloy run complete. Results saved to {output_path}"
-
-
-# ---------------------------------------------------------------------------
-# Boring Semantic Layer runtime
-# ---------------------------------------------------------------------------
-
-def _boring_system_prompt():
-    with open(BORING_SYSTEM_PROMPT_PATH, 'r', encoding='utf-8') as f:
-        return f.read().strip()
-
-
-_boring_models_cache = None
-
-def _load_boring_models():
-    global _boring_models_cache
-    if _boring_models_cache is not None:
-        return _boring_models_cache
-    import ibis
-    from boring_semantic_layer import from_yaml
-    ibis_con = ibis.duckdb.from_connection(con)
-    tables = {name: ibis_con.table(name) for name in
-              ("v_transactions", "date_dim", "store", "item", "customer")}
-    _boring_models_cache = from_yaml(BORING_YAML_PATH, tables=tables)
-    return _boring_models_cache
-
-
-def _get_ai_boring_query(user_message, model_name, endpoint=None):
-    """Ask the LLM to generate Boring Semantic Layer Python code."""
-    if endpoint is None:
-        endpoint = LLAMA_CPP_ENDPOINT
-    try:
-        headers = {'Content-Type': 'application/json'}
-        payload = {
-            'model': model_name,
-            'messages': [
-                {'role': 'system', 'content': _boring_system_prompt()},
-                {'role': 'user',   'content': str(user_message)},
-            ],
-            'stream': False,
-        }
-        response = requests.post(endpoint, headers=headers, json=payload, timeout=TIMEOUT_SECONDS)
-        response.raise_for_status()
-        data = response.json()
-        message = data.get('choices', [{}])[0].get('message', {})
-        generated_text = message.get('content', '') or message.get('reasoning_content', '')
-        timings = data.get('timings', {})
-        usage   = data.get('usage', {})
-        _token_accumulator["completion_tokens"] += usage.get('completion_tokens', 0) or timings.get('predicted_n', 0)
-        _token_accumulator["generation_ms"]     += timings.get('predicted_ms', 0.0)
-        if not generated_text:
-            return f"Error: No content received. Response: {data}"
-    except Exception as e:
-        return f"Error: {e}"
-    text = re.sub(r'<think>.*?</think>', '', generated_text, flags=re.DOTALL | re.IGNORECASE).strip()
-    text = re.sub(r'.*?</think>', '', text, flags=re.DOTALL | re.IGNORECASE).strip()
-    blocks = re.findall(r'```(?:python)?\s*([\s\S]*?)\s*```', text, flags=re.IGNORECASE)
-    if blocks:
-        text = blocks[-1].strip()
-    return text.strip()
-
-
-def _execute_boring_query(code_text, models):
-    """Execute BSL Python code. Returns (df_or_error_str, code_text).
-
-    LLM code must assign a BSL query (without .execute()) to `query`, plus any
-    post-processing steps that operate on `result` after execution.
-    We call .execute() ourselves so we can print the compiled SQL first.
-    """
-    import ibis
-    ns = {
-        "transactions": models["transactions"],
-        "pd": pd,
-    }
-    try:
-        exec(code_text, ns)  # noqa: S102
-        query = ns.get("query")
-        if query is None:
-            return "Boring error: code did not assign to 'query'", code_text
-
-        if isinstance(query, pd.DataFrame):
-            return "Boring error: 'query' is already a DataFrame — assign the BSL expression before calling .execute()", code_text
-
-        # Print compiled SQL before executing
-        print(f"[SQL]\n{query.compile()}\n")
-
-        result = query.execute()
-
-        # Run any post-processing the LLM added (expects `result` in scope)
-        post = ns.get("_post")
-        if callable(post):
-            result = post(result)
-
-        if not isinstance(result, pd.DataFrame):
-            return f"Boring error: 'result' is not a DataFrame after post-processing", code_text
-        return result, code_text
-    except Exception as e:
-        return f"Boring error: {e}", code_text
-
-
-def ask_question_boring(questions_list, test_model):
-    """Boring Semantic Layer variant: LLM generates BSL Python code executed locally."""
-    models = _load_boring_models()
-    results_data = []
-    for i, x in enumerate(questions_list):
-        print(f"Question {i+1}: {x}")
-        _token_accumulator["completion_tokens"] = 0
-        _token_accumulator["generation_ms"] = 0.0
-        start_time = time.time()
-        llm_elapsed = 0.0
-        exec_elapsed = 0.0
-
-        t0 = time.time(); code_text = _get_ai_boring_query(x, test_model); llm_elapsed += time.time() - t0
-        error_details = None
-        attempts_count = 1
-        final_code = code_text
-        query_result_data_json = []
-        result_row_count = 0
-
-        if code_text.startswith("Error"):
-            error_details = f"AI Error: {code_text}"
-        else:
-            t0 = time.time(); result, final_code = _execute_boring_query(code_text, models); exec_elapsed += time.time() - t0
-
-            while isinstance(result, str) and attempts_count < max_attempts:
-                attempts_count += 1
-                retry_msg = (
-                    f"The following Boring Semantic Layer Python code failed:\n{final_code}\n"
-                    f"Error: {result}\n"
-                    f"Fix the code and return ONLY the corrected Python code block.\n"
-                    f"Remember: assign the final Ibis table expression to a variable named 'query'."
-                )
-                t0 = time.time(); code_text = _get_ai_boring_query(retry_msg, test_model); llm_elapsed += time.time() - t0
-                t0 = time.time(); result, final_code = _execute_boring_query(code_text, models); exec_elapsed += time.time() - t0
-
-            if isinstance(result, pd.DataFrame):
-                display(result)
-                query_result_data_json = result.to_dict('records')
-                result_row_count = len(result)
-            else:
-                print(f"Execution: FAILED — {result}")
-                error_details = f"Execution Error: {result}"
-
-        end_time = time.time()
-        duration = round(end_time - start_time, 2)
-        completion_tokens = _token_accumulator["completion_tokens"]
-        generation_s = round(_token_accumulator["generation_ms"] / 1000, 2)
-        tokens_per_s = round(completion_tokens / generation_s, 1) if generation_s > 0 else None
-        print(f" ### LLM: {llm_elapsed:.1f}s | Exec: {exec_elapsed:.1f}s | Total: {duration:.1f}s ###")
-        results_data.append({
-            "model":             test_model,
-            "SF":                SF,
-            "semantic_model":    "boring",
-            "timestamp":         timestamp,
-            "nbr":               i + 1,
-            "question":          x,
-            "duration_s":        duration,
-            "completion_tokens": completion_tokens,
-            "generation_s":      generation_s,
-            "tokens_per_s":      tokens_per_s,
-            "sql_query":         final_code,
-            "attempts":          attempts_count,
-            "feedback_iterations": 0,
-            "result":            query_result_data_json,
-            "result_count":      result_row_count,
-            "error_details":     error_details,
-        })
-
-    log_dir = os.path.join(output_dir, "log")
-    os.makedirs(log_dir, exist_ok=True)
-    sanitized_model = re.sub(r'[\\/*?:"<>|]', '_', test_model)
-    output_filename = f"{timestamp}_{sanitized_model}_boring.json"
-    output_path = os.path.join(log_dir, output_filename)
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(results_data, f, indent=4)
-        f.flush()
-        os.fsync(f.fileno())
-    return f"Boring run complete. Results saved to {output_path}"
-
-
 def run_test(model_name, semantic_model=None):
-    """Complete test workflow: start server, run tests, analyze, plot, stop server.
-
-    semantic_model: 'malloy' for Malloy mode, 'boring' for Boring Semantic Layer mode, or path to a .txt system prompt for SQL mode.
-    """
-    global timestamp, last_tested_model, test_semantic_model_url
+    """Run DuckDB questions with the configured OSI model or a one-run YAML/text override."""
+    global timestamp, last_tested_model
+    source = test_semantic_model_url if semantic_model is None else semantic_model
+    prompt = load_semantic_model(source)
     last_tested_model = model_name
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    # Malloy mode
-    if semantic_model == 'malloy':
-        try:
-            start_server(model_name)
-            ask_question_malloy(questions, model_name)
-        finally:
-            stop_server()
-        return
-
-    # Boring Semantic Layer mode
-    if semantic_model == 'boring':
-        try:
-            start_server(model_name)
-            ask_question_boring(questions, model_name)
-        finally:
-            stop_server()
-        return
-
-    if semantic_model is not None:
-        test_semantic_model_url = semantic_model
     try:
         start_server(model_name)
-        ask_question(questions, model_name, model_config=MODEL_CONFIGS.get(model_name))
+        return ask_question(questions, model_name, model_config=MODEL_CONFIGS.get(model_name),
+                            system_prompt=prompt, semantic_model=source)
     finally:
         stop_server()
 
 
 def show_wrong_answers(model_name=None):
     """Display wrong answers for the latest run of a model, compared to the baseline."""
-    import glob as _glob
     from IPython.display import display as _display
 
     if model_name is None:
@@ -1985,15 +1631,15 @@ def show_wrong_answers(model_name=None):
             return
         model_name = last_tested_model
 
-    baseline_files = sorted(_glob.glob(os.path.join(output_dir, 'log', f'*{model0}*.json')))
-    baseline_records = json.load(open(baseline_files[-1], encoding='utf-8'))
+    baseline_records = next(_sql_runs(model0), None)
+    if not baseline_records:
+        raise ValueError(f"No SQL baseline found for {model0} at SF={SF}")
     ref_map = {r['nbr']: r['result'] for r in baseline_records}
 
-    model_files = sorted(_glob.glob(os.path.join(output_dir, 'log', f'*{model_name}*.json')))
-    if not model_files:
+    model_records = next(_sql_runs(model_name), None)
+    if not model_records:
         print(f"No log files found for model: {model_name}")
         return
-    model_records = json.load(open(model_files[-1], encoding='utf-8'))
     run_ts = model_records[0]['timestamp']
     print(f"Model: {model_name}  |  Run: {run_ts}")
     print()
