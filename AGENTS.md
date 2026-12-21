@@ -62,3 +62,6 @@ Unified transaction view `v_transactions` (`store_sales` UNION ALL `store_return
 
 ## Llama.cpp Server
 Runs on `http://127.0.0.1:8080`. Log goes to `llama_server.log` (gitignored). Leave port 8080 free before starting a benchmark.
+
+## Learnings
+- **Publishing changes** — Unless the user says otherwise, verify the task, commit only your task changes, and push to the current branch's upstream without waiting for a separate request. Confirm the push succeeded. If the push would include unrelated commits or require a force push, stop and ask.
