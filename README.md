@@ -23,18 +23,20 @@ Each marker represents one benchmark run using the simplified OSI model since Ap
 
 ## Models Tested
 
-Each row shows the single 20-question run closest to the target zone: **at least 95% accuracy and under 5 seconds per question**. Model names link to the run logs. Total output tokens include the initial answers, SQL retries and feedback responses across all 20 questions, but exclude input prompts.
+The goal is to get **at least 19 of 20 SQL questions right (95%)** and average **under 5 seconds per question**. Each row shows the run closest to that goal. Select a model to see its SQL and results.
 
-| Model | Parameters | Type | Quantization | Accuracy | Avg s/question | Total output tokens |
-|-------|-----------|------|-------------|---------:|---------------:|--------------------:|
-| [Qwen4-35B-A3B](log/20261220_162802_qwen4-35b-a3b.json) | 35B (~3B active) | Mixture of experts | UD-IQ3_XXS | 95% | 28.92 | 2,652 |
-| [Qwen3.5-4B](log/20261220_143139_qwen3.5-4b.json) | 4B | Dense hybrid | Q4_K_M | 85% | 4.40 | 4,858 |
-| [Qwen3-4B-Instruct-2507](log/20261221_002559_qwen3-4b-instruct-2507.json) | 4B | Dense | UD-Q5_K_XL | 95% | 2.99 | 4,670 |
-| [Gemma 4 E2B](log/20261220_145114_gemma4-e2b.json) | ~2B effective | Dense with per-layer embeddings | QAT UD-Q4_K_XL | 80% | 2.31 | 6,154 |
-| [Gemma 4 E4B](log/20261220_154142_gemma4-e4b.json) | ~4B effective (7.5B total) | Dense with per-layer embeddings | Q4_K_M | 100% | 13.26 | 21,100 |
-| [Ternary Bonsai 2 9B](log/20261220_145644_bonsai2-9b.json) | 9B | Dense hybrid, derived from Qwen3.5 | Ternary Q2_0 | 80% | 12.56 | 4,654 |
-| [LiquidAI LFM3-1.7B](log/20261220_130958_lfm3-1.7b.json) | 1.7B | Tri-hybrid | Q4_K_M | 80% | 25.14 | 32,638 |
-| [Nanbeige 4.3-3B](log/20261220_135038_nanbeige4.3-3b.json) | 3B non-embedding | Looped transformer | Q4_K_M | 70% | 23.64 | 8,264 |
+| Model | SQL accuracy | Avg seconds/question | Total output tokens |
+|-------|-------------:|---------------------:|--------------------:|
+| [Qwen4-35B-A3B](log/20261220_162802_qwen4-35b-a3b.json) | 95% | 28.92 | 2,652 |
+| [Qwen3.5-4B](log/20261220_143139_qwen3.5-4b.json) | 85% | 4.40 | 4,858 |
+| [Qwen3-4B-Instruct-2507](log/20261221_002559_qwen3-4b-instruct-2507.json) | 95% | 2.99 | 4,670 |
+| [Gemma 4 E2B](log/20261220_145114_gemma4-e2b.json) | 80% | 2.31 | 6,154 |
+| [Gemma 4 E4B](log/20261220_154142_gemma4-e4b.json) | 100% | 13.26 | 21,100 |
+| [Ternary Bonsai 2 9B](log/20261220_145644_bonsai2-9b.json) | 80% | 12.56 | 4,654 |
+| [LiquidAI LFM3-1.7B](log/20261220_130958_lfm3-1.7b.json) | 80% | 25.14 | 32,638 |
+| [Nanbeige 4.3-3B](log/20261220_135038_nanbeige4.3-3b.json) | 70% | 23.64 | 8,264 |
+
+Output tokens count everything the model generated across all 20 questions, including retries and feedback responses, but exclude input prompts.
 
 ## Evaluation
 
