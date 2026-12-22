@@ -7,6 +7,27 @@
 - **Speed versus accuracy.** [Qwen3-4B-Instruct-2507](log/20261221_002559_qwen3-4b-instruct-2507.json) answered 19 of 20 questions correctly in 2.99 seconds per question on average. [Gemma 4 E4B](log/20261220_154142_gemma4-e4b.json) got all 20 right but averaged 13.26 seconds.
 - **The same score can take very different amounts of work.** [Gemma 4 E2B](log/20261220_145114_gemma4-e2b.json) and [LiquidAI LFM3-1.7B](log/20261220_130958_lfm3-1.7b.json) both got 16 of 20 right. LFM3 generated 32,638 tokens versus 6,154 for Gemma, about 5.3 times as many. These totals include retries and feedback, so they reflect the whole run, not just the final SQL.
 
+- **Repeat runs vary.** The published Qwen3-4B setup scored 95% once and 90% in three other runs. One question is worth five points, so small accuracy gaps between runs mean little.
+
+### Where the speedup comes from
+
+Most of the gain comes from speculative decoding: something cheap guesses the next few tokens and the model checks them in one pass. MTP uses a small trained add-on to guess. N-gram copies from text the model has already seen. These runs used the same laptop, model weights and llama.cpp build (b13526) on December 22, changing only the guessing:
+
+| Model | No guessing | With guessing | Speedup |
+|-------|------------:|--------------:|--------:|
+| Gemma 4 E4B, MTP | [39.43s](log/experiments/20261222_105952_gemma4-e4b.json) | [13.16s](log/experiments/20261222_105413_gemma4-e4b.json) | 3.0× |
+| Qwen3-4B, n-gram | [9.60s](log/experiments/20261222_102654_qwen3-4b-instruct-2507.json), [8.84s](log/experiments/20261222_112907_qwen3-4b-instruct-2507.json) | [3.46s](log/experiments/20261222_101954_qwen3-4b-instruct-2507.json), [4.40s](log/experiments/20261222_112614_qwen3-4b-instruct-2507.json) | 2.3× |
+| Gemma 4 E2B, MTP | [5.09s](log/experiments/20261222_104923_gemma4-e2b.json), [6.04s](log/experiments/20261222_114800_gemma4-e2b.json) | [2.47s](log/experiments/20261222_104719_gemma4-e2b.json), [3.38s](log/experiments/20261222_115129_gemma4-e2b.json) | 1.9× |
+| Qwen3.5-4B, MTP + n-gram | [7.05s](log/experiments/20261222_104034_qwen3.5-4b.json), [8.28s](log/experiments/20261222_113703_qwen3.5-4b.json) | [3.93s](log/20261222_104443_qwen3.5-4b.json), [4.08s](log/20261222_113402_qwen3.5-4b.json) | 1.9× |
+| Qwen3.5-4B, MTP only | same as above | [6.16s](log/experiments/20261222_103639_qwen3.5-4b.json), [5.25s](log/experiments/20261222_114142_qwen3.5-4b.json) | 1.3× |
+
+Times are average seconds per question, one figure per run. Speedups compare the averages.
+
+- The chart's April-to-December speedups are larger because they also include other changes, such as llama.cpp updates and server settings. The April logs don't record the llama.cpp build, so that part can't be split further.
+- Gemma E4B has only one run each way.
+- Some prompt examples overlap with the test questions, which may help n-gram more than a real workload would.
+- MTP plus n-gram didn't reliably help Gemma E2B and slowed Gemma E4B. A DFlash draft model for Qwen3-4B was slower than n-gram.
+
 ### The query Qwen3 missed
 
 Question 19 asks which brands saw their return rate fall in Tennessee from 2001 to 2002. Qwen3 found the right 146 brands, but each year's rate was already a percentage. It multiplied the difference by 100 again:
@@ -90,13 +111,19 @@ The script installs llama.cpp if missing on the first benchmark. Pass `--update`
 
 Models run one at a time with a 60-second cooldown between them. Missing weights download on demand. Relative model paths resolve beside `models_config.json`. Each run asks all 20 questions, saves a JSON log with the runtime build and model settings, stops its own server and prints missed answers. The chart includes all eligible saved runs, not just the models on the command line.
 
+To try a setting without changing the preset or the chart, use `--experiment`. Results go to `log/experiments/`. Each `--set KEY=VALUE` overrides one preset value for that run, and `null` removes it:
+
+```powershell
+python slm_benchmark.py qwen3.5-4b --experiment --set spec_type=null --set spec_draft_n_max=null
+```
+
 Move rejected JSON results to `log/failed/` before regenerating the chart. Git ignores that folder, and the benchmark reads only JSON files directly under [log/](log/).
 
 ### Model settings
 
 The current `qwen3-4b-instruct-2507` preset uses Unsloth's dynamic 5-bit `UD-Q5_K_XL` weights with a Q8_0 KV cache, one 8192-token slot, and zero-VRAM `--spec-type ngram-cache` speculative decoding (tested on llama.cpp b13526), which accelerates repeated schema and SQL phrases directly from the semantic model prompt without extra draft weights.
 
-The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp --spec-draft-n-max 2` (tested on llama.cpp b13526). Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
+The current `qwen3.5-4b` preset uses [Qwen's non-thinking sampling settings](https://huggingface.co/Qwen/Qwen3.5-4B#best-practices) and [Unsloth's multi-token prediction (MTP) GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF). It runs one slot with `--spec-type draft-mtp,ngram-mod --spec-draft-n-max 2` (tested on llama.cpp b13526), which adds n-gram guesses to MTP. Use `--update` if your build lacks these flags. The MTP weights download to `models/mtp/` because the standard GGUF has the same filename but lacks the draft head.
 
 The `qwen4-35b-a3b` preset downloads both [UD-IQ3_XXS shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-IQ3_XXS) (26.76 GiB total). On upstream llama.cpp b13526 it keeps the experts in system RAM, sizes a GPU expert cache automatically and reads per-layer embeddings on demand from the SSD. It uses one 8192-token slot with thinking and MTP off.
 

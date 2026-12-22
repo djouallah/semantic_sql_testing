@@ -32,6 +32,7 @@ Unified transaction view `v_transactions` (`store_sales` UNION ALL `store_return
 - `python slm_benchmark.py` — scores saved logs since April 13, 2026 and refreshes `chart.png` (headless `Agg`, no DuckDB or inference needed)
 - `python slm_benchmark.py <model-id> [...]` — downloads missing GGUFs/draft models, starts `llama-server`, runs 20 questions with a two-phase feedback loop (up to 3 SQL-error retries + 1 result confirmation), stops the server, prints missed answers, and refreshes `chart.png`
 - `python slm_benchmark.py --update <model-id>` — verifies and activates the latest Windows CUDA 12.4 `llama.cpp` nightly before running
+- `python slm_benchmark.py <model-id> --experiment [--set KEY=VALUE ...]` — tries preset overrides (`null` removes a key), saves to `log/experiments/`, and never touches the chart
 - Timeout: 120 seconds per question (`TIMEOUT_SECONDS` in `models_config.json`)
 - Stored results above 50,000 rows (`MAX_STORED_RESULT_ROWS`) are omitted from JSON logs with `result_truncated: true` to prevent multi-hundred-MB logs.
 

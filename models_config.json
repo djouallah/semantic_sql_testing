@@ -32,7 +32,7 @@
       "context_size": 8192,
       "gpu_layers": 99,
       "parallel": 1,
-      "spec_type": "draft-mtp",
+      "spec_type": "draft-mtp,ngram-mod",
       "spec_draft_n_max": 2,
       "reasoning": "off",
       "flash_attn": "on",
@@ -44,7 +44,7 @@
       "min_p": 0.0,
       "repeat_penalty": 1.0,
       "presence_penalty": 1.5,
-      "description": "Qwen3.5-4B (4-bit Q4_K_M, MTP, reasoning off)"
+      "description": "Qwen3.5-4B (4-bit Q4_K_M, MTP + n-gram, reasoning off)"
     },
     "qwen4-35b-a3b": {
       "model_path": "models/qwen4-35b-a3b/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",

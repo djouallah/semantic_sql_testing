@@ -46,7 +46,8 @@ model0                  = "claude-opus-4-6"
 enable_feedback_loop    = True
 MAX_STORED_RESULT_ROWS  = 50_000
 MODEL_CONFIGS           = {}
-_token_accumulator      = {"completion_tokens": 0, "generation_ms": 0.0}
+_token_accumulator      = {"completion_tokens": 0, "generation_ms": 0.0,
+                           "draft_tokens": 0, "draft_accepted": 0}
 
 
 def configure(**kwargs):
@@ -75,6 +76,26 @@ def load_config(path=PROJECT_DIR / 'models_config.json', *, initialize=True):
     print(f"Loaded {len(MODEL_CONFIGS)} model(s) from {path}")
     if initialize:
         init()
+
+
+def apply_overrides(model_name, assignments):
+    """Apply KEY=VALUE preset overrides to the loaded config; a null value removes the key."""
+    config = dict(MODEL_CONFIGS[model_name])
+    for assignment in assignments:
+        key, sep, raw = assignment.partition('=')
+        if not sep or not key:
+            raise ValueError(f"Expected KEY=VALUE, got '{assignment}'")
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            value = raw
+        if value is None:
+            config.pop(key, None)
+        elif key in ('model_path', 'spec_draft_model'):
+            config[key] = str(PROJECT_DIR / value)
+        else:
+            config[key] = value
+    MODEL_CONFIGS[model_name] = config
 
 
 def _create_views(c):
@@ -562,6 +583,15 @@ def load_semantic_model(url_or_path: str) -> str:
 # ============================================
 # LLM interaction
 # ============================================
+def _record_usage(data):
+    timings = data.get('timings', {})
+    usage = data.get('usage', {})
+    _token_accumulator["completion_tokens"] += usage.get('completion_tokens', 0) or timings.get('predicted_n', 0)
+    _token_accumulator["generation_ms"] += timings.get('predicted_ms', 0.0)
+    _token_accumulator["draft_tokens"] += timings.get('draft_n', 0)
+    _token_accumulator["draft_accepted"] += timings.get('draft_n_accepted', 0)
+
+
 def get_ai_response(user_message, model_name, endpoint=None, *, system_prompt=None):
     """Generate SQL query using llama.cpp server."""
     if endpoint is None:
@@ -587,10 +617,7 @@ def get_ai_response(user_message, model_name, endpoint=None, *, system_prompt=No
         message = data.get('choices', [{}])[0].get('message', {})
         generated_text = message.get('content', '') or message.get('reasoning_content', '')
 
-        timings = data.get('timings', {})
-        usage = data.get('usage', {})
-        _token_accumulator["completion_tokens"] += usage.get('completion_tokens', 0) or timings.get('predicted_n', 0)
-        _token_accumulator["generation_ms"] += timings.get('predicted_ms', 0.0)
+        _record_usage(data)
 
         if not generated_text:
             return "Error: No content received from llama.cpp server"
@@ -710,10 +737,7 @@ Otherwise, return only a revised SQL query (no explanation, no markdown)."""
         message = data.get('choices', [{}])[0].get('message', {})
         generated_text = message.get('content', '') or message.get('reasoning_content', '')
 
-        timings = data.get('timings', {})
-        usage = data.get('usage', {})
-        _token_accumulator["completion_tokens"] += usage.get('completion_tokens', 0) or timings.get('predicted_n', 0)
-        _token_accumulator["generation_ms"] += timings.get('predicted_ms', 0.0)
+        _record_usage(data)
 
         if not generated_text:
             return "Error: No feedback received from llama.cpp server"
@@ -772,7 +796,8 @@ def execute_sql_once(query):
 # ============================================
 # Test runner
 # ============================================
-def ask_question(questions_list, test_model, model_config=None, *, system_prompt=None, semantic_model=None):
+def ask_question(questions_list, test_model, model_config=None, *, system_prompt=None, semantic_model=None,
+                 log_subdir='log'):
     """Process questions and generate SQL queries using llama.cpp server."""
     if semantic_model is None:
         semantic_model = test_semantic_model_url
@@ -782,8 +807,7 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
     results_data = []
     for i, x in enumerate(questions_list):
         print(f"Question {i+1}: {x}")
-        _token_accumulator["completion_tokens"] = 0
-        _token_accumulator["generation_ms"] = 0.0
+        _token_accumulator.update(completion_tokens=0, generation_ms=0.0, draft_tokens=0, draft_accepted=0)
         start_time = time.time()
         llm_elapsed = 0.0
         try:
@@ -898,6 +922,9 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
             }
             if result_truncated:
                 record["result_truncated"] = True
+            if _token_accumulator["draft_tokens"]:
+                record["draft_tokens"] = _token_accumulator["draft_tokens"]
+                record["draft_accepted"] = _token_accumulator["draft_accepted"]
             results_data.append(record)
         except Exception as _e:
             import traceback
@@ -905,7 +932,7 @@ def ask_question(questions_list, test_model, model_config=None, *, system_prompt
             traceback.print_exc()
             raise
 
-    log_dir = os.path.join(output_dir, "log")
+    log_dir = os.path.join(output_dir, log_subdir)
     os.makedirs(log_dir, exist_ok=True)
     sanitized_model = re.sub(r'[\\/*?:"<>|]', '_', test_model)
     output_filename = f"{timestamp}_{sanitized_model}.json"
@@ -1058,9 +1085,9 @@ def display_side_by_side(nbr, model1, model2):
         print(f"Error executing query for nbr {nbr}: {e}")
 
 
-def _sql_runs(model_name=None, since=None):
+def _sql_runs(model_name=None, since=None, log_subdir='log'):
     """Yield SQL runs newest first, including older logs without semantic model metadata."""
-    log_dir = pathlib.Path(output_dir) / 'log'
+    log_dir = pathlib.Path(output_dir) / log_subdir
     for path in sorted(log_dir.glob('*.json'), reverse=True):
         if path.stem.lower().endswith(('_malloy', '_boring')):
             continue
@@ -1201,8 +1228,8 @@ def _compare_stored_results(ref_result, model_result, rtol=0.005, *, result_trun
     return _compare_dataframes(ref_df, mod_df, rtol=rtol)
 
 
-def analyze_all_runs(date=None):
-    """Load and score ALL historical runs using stored results (no SQL re-execution)."""
+def analyze_all_runs(date=None, log_subdir='log'):
+    """Score stored results from log_subdir against the baseline in log/ (no SQL re-execution)."""
     baseline_records = next(_sql_runs(model0), None)
     if not baseline_records:
         raise ValueError(f"No SQL baseline found for {model0} at SF={SF}")
@@ -1214,7 +1241,7 @@ def analyze_all_runs(date=None):
 
     date_prefix = date.replace('-', '') if date is not None else None
     all_summaries = []
-    for records in _sql_runs(since=date_prefix):
+    for records in _sql_runs(since=date_prefix, log_subdir=log_subdir):
         run_model = records[0]['model']
         run_ts = records[0]['timestamp']
         if run_model == model0 or (date_prefix and run_ts < date_prefix):
@@ -1314,11 +1341,11 @@ def _step_value_at(points, x):
 
 
 def _spec_badge(row):
-    """Return concise speculative-decoding badge ('MTP', 'ngram', 'spec') or None."""
+    """Return concise speculative-decoding badge ('MTP', 'ngram', 'MTP+ngram', 'spec') or None."""
     raw = row.get('spec_type')
     spec_type = '' if pd.isna(raw) else str(raw).strip().lower()
     if 'mtp' in spec_type or bool(row.get('mtp')):
-        return 'MTP'
+        return 'MTP+ngram' if 'ngram' in spec_type else 'MTP'
     if 'ngram' in spec_type:
         return 'ngram'
     if spec_type and spec_type != 'none':
@@ -1658,10 +1685,7 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
             )
             if lx_m > 0 and px_m / lx_m >= 1.15:
                 speedup = px_m / lx_m
-                latest_badges = [b for b in (_spec_badge(r) for _, r in l_sub.iterrows()) if b]
-                prev_badges = {b for b in (_spec_badge(r) for _, r in p_sub.iterrows()) if b}
-                added_badge = next((b for b in latest_badges if b not in prev_badges), None)
-                callout = f'{speedup:.1f}× faster' + (f' ({added_badge})' if added_badge else '')
+                callout = f'{speedup:.1f}× faster'
                 # Quadratic Bezier midpoint sits at midpoint + 0.5 * perp_offset
                 dx, dy = lx_tip - px_m, ly_tip - py_m
                 # Convert approximate perpendicular arc apex into data coords
@@ -1966,7 +1990,7 @@ def plot_tokens_per_s(comparison_table):
     plt.show()
 
 
-def run_test(model_name, semantic_model=None):
+def run_test(model_name, semantic_model=None, *, log_subdir='log'):
     """Run DuckDB questions with the configured OSI model or a one-run YAML/text override."""
     global timestamp, last_tested_model
     source = test_semantic_model_url if semantic_model is None else semantic_model
@@ -1976,12 +2000,12 @@ def run_test(model_name, semantic_model=None):
     try:
         start_server(model_name)
         return ask_question(questions, model_name, model_config=MODEL_CONFIGS.get(model_name),
-                            system_prompt=prompt, semantic_model=source)
+                            system_prompt=prompt, semantic_model=source, log_subdir=log_subdir)
     finally:
         stop_server()
 
 
-def show_wrong_answers(model_name=None):
+def show_wrong_answers(model_name=None, log_subdir='log'):
     """Display wrong answers for the latest run of a model, compared to the baseline."""
     if model_name is None:
         if last_tested_model is None:
@@ -1994,7 +2018,7 @@ def show_wrong_answers(model_name=None):
         raise ValueError(f"No SQL baseline found for {model0} at SF={SF}")
     ref_map = {r['nbr']: r['result'] for r in baseline_records}
 
-    model_records = next(_sql_runs(model_name), None)
+    model_records = next(_sql_runs(model_name, log_subdir=log_subdir), None)
     if not model_records:
         print(f"No log files found for model: {model_name}")
         return
@@ -2039,12 +2063,27 @@ def main(argv=None):
     parser.add_argument('models', nargs='*', metavar='MODEL',
                         help='Model IDs from models_config.json, in run order. Omit to chart saved runs only.')
     parser.add_argument('--update', action='store_true', help='Update llama.cpp before running.')
+    parser.add_argument('--experiment', action='store_true',
+                        help='Save runs to log/experiments/ and leave the chart unchanged.')
+    parser.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', dest='overrides',
+                        help='Override a preset value for one experiment (null removes it). Repeatable.')
     args = parser.parse_args(argv)
+    if args.experiment and not args.models:
+        parser.error('--experiment needs a model ID')
+    if args.overrides and (not args.experiment or len(args.models) != 1):
+        parser.error('--set needs --experiment and exactly one model ID')
 
     load_config(initialize=False)
     for name in args.models:
         if name not in MODEL_CONFIGS:
             parser.error(f"Unknown model '{name}'. Available: {', '.join(MODEL_CONFIGS)}")
+
+    if args.overrides:
+        try:
+            apply_overrides(args.models[0], args.overrides)
+        except ValueError as e:
+            parser.error(str(e))
+    log_subdir = 'log/experiments' if args.experiment else 'log'
 
     if args.update or (args.models and not _server_executable().is_file()):
         update_llama_cpp()
@@ -2054,8 +2093,15 @@ def main(argv=None):
         if i:
             print('Cooling down GPU for 60 seconds...')
             time.sleep(60)
-        print(run_test(name))
-        show_wrong_answers(name)
+        print(run_test(name, log_subdir=log_subdir))
+        show_wrong_answers(name, log_subdir)
+
+    if args.experiment:
+        runs = analyze_all_runs(log_subdir=log_subdir)
+        print(runs[runs['model'].isin(args.models)][
+            ['timestamp', 'model', 'spec_type', 'accuracy_percent', 'avg_duration_per_question',
+             'avg_tokens_per_s', 'server_errors']].to_string(index=False))
+        return
 
     runs = analyze_all_runs('2026-04-13')
     if not runs.empty:

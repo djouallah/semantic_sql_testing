@@ -156,7 +156,7 @@ def test_chart_unifies_half_year_runs_with_frontiers_speedup_and_agg(tmp_path, m
 
     # Speedup arrow callout & target zone exist, with no outside-window footnote
     texts = [t.get_text() for t in ax.texts]
-    assert any('4.0× faster (MTP)' in t for t in texts)
+    assert '4.0× faster' in texts
     assert any('Target zone' in t for t in texts)
     assert not any('Outside window' in t for t in texts)
 
@@ -211,6 +211,46 @@ def test_cli_charts_saved_history_without_inference(tmp_path, monkeypatch, capsy
     assert '20260413_120000' in summary and '20261220_120000' in summary
     assert '20260412_120000' not in summary and '20260701_120000' not in summary
     assert (tmp_path / 'chart.png').is_file()
+
+
+def test_experiment_logs_overrides_and_draft_counts_without_charting(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
+    monkeypatch.setattr(bench, 'MODEL_CONFIGS', {})
+    monkeypatch.setattr(bench, 'update_llama_cpp', Mock())
+    monkeypatch.setattr(bench, 'start_server', Mock())
+    monkeypatch.setattr(bench, 'stop_server', Mock())
+    monkeypatch.setattr(bench, 'plot_results', Mock(side_effect=AssertionError('unexpected chart')))
+    monkeypatch.setattr(bench, 'execute_sql_once', lambda query: (bench.pd.DataFrame({'n': [1]}), None))
+    monkeypatch.setattr(bench, 'init', lambda: monkeypatch.setattr(bench, 'questions', ['One?']))
+    response = Mock()
+    response.json.return_value = {
+        'choices': [{'message': {'content': 'RESULTS_CORRECT'}}],
+        'timings': {'predicted_n': 5, 'predicted_ms': 100, 'draft_n': 4, 'draft_n_accepted': 3},
+    }
+    monkeypatch.setattr(bench.requests, 'post', Mock(return_value=response))
+    log = tmp_path / 'log'
+    log.mkdir()
+    baseline = dict(model=bench.model0, timestamp='20260307_120000', SF=1, nbr=1, result=[{'n': 1}])
+    (log / f'20260307_120000_{bench.model0}.json').write_text(json.dumps([baseline]), encoding='utf-8')
+
+    bench.main(['qwen3.5-4b', '--experiment', '--set', 'spec_type=draft-mtp,ngram-mod',
+                '--set', 'spec_draft_n_max=null', '--set', 'min_p=0.1', '--set', 'model_path=models/x.gguf'])
+
+    saved = json.loads(next((log / 'experiments').glob('*.json')).read_text(encoding='utf-8'))[0]
+    config = saved['model_config']
+    assert config['spec_type'] == 'draft-mtp,ngram-mod' and config['min_p'] == 0.1
+    assert 'spec_draft_n_max' not in config
+    assert config['model_path'] == str(bench.PROJECT_DIR / 'models/x.gguf')
+    assert (saved['draft_tokens'], saved['draft_accepted']) == (8, 6)
+    assert '100.0' in capsys.readouterr().out
+    assert bench.analyze_all_runs().empty
+    assert bench._spec_badge(config) == 'MTP+ngram'
+
+    for argv in (['--experiment'], ['qwen3.5-4b', '--set', 'min_p=0'],
+                 ['qwen3.5-4b', 'gemma4-e2b', '--experiment', '--set', 'min_p=0'],
+                 ['qwen3.5-4b', '--experiment', '--set', 'min_p']):
+        with pytest.raises(SystemExit):
+            bench.main(argv)
 
 
 def test_nightly_requires_both_archives_and_does_not_replace_a_working_build(tmp_path, monkeypatch):

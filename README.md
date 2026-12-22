@@ -15,7 +15,7 @@ One run per model, closest to the green target zone first. Select a model to see
 | Model | SQL accuracy | Avg seconds/question | Total output tokens |
 |-------|-------------:|---------------------:|--------------------:|
 | [Qwen3-4B-Instruct-2507](log/20261221_002559_qwen3-4b-instruct-2507.json) | 95% | 2.99 | 4,670 |
-| [Qwen3.5-4B](log/20261220_143139_qwen3.5-4b.json) | 85% | 4.40 | 4,858 |
+| [Qwen3.5-4B](log/20261222_113402_qwen3.5-4b.json) | 90% | 4.08 | 3,775 |
 | [Gemma 4 E4B](log/20261220_154142_gemma4-e4b.json) | 100% | 13.26 | 21,100 |
 | [Gemma 4 E2B](log/20261220_145114_gemma4-e2b.json) | 80% | 2.31 | 6,154 |
 | [Ternary Bonsai 2 9B](log/20261220_145644_bonsai2-9b.json) | 80% | 12.56 | 4,654 |
