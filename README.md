@@ -8,7 +8,7 @@ On a laptop with **4 GB of GPU memory**, the goal is to get **at least 19/20 cor
 
 ![DuckDB SQL accuracy versus seconds per question. Faster, more accurate runs are at the top left.](chart.png)
 
-For an interactive version with the SQL behind every answer, clone the repo and open [docs/index.html](docs/index.html) in a browser.
+**[Explore the interactive dashboard](https://djouallah.github.io/semantic_sql_testing/)**, with the SQL behind every answer.
 
 ## Models Tested
 

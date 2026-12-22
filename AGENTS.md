@@ -17,7 +17,7 @@ A benchmarking framework that evaluates Small Language Models (SLMs) on natural 
 - `data/DS01.duckdb` — TPC-DS SF=1 database (gitignored, auto-generated if missing)
 - `log/` — JSON result logs per model run; move rejected runs to gitignored `log/failed/`
 - `chart.png` — unified H1 → H2 Pareto frontier & speedup chart
-- `docs/index.html` — interactive dashboard; reads `docs/data.js`, which every non-experiment `slm_benchmark.py` run regenerates (don't edit it by hand)
+- `docs/index.html` — interactive dashboard, published from `main` at https://djouallah.github.io/semantic_sql_testing/; reads `docs/data.js`, which every non-experiment `slm_benchmark.py` run regenerates (don't edit it by hand)
 
 ## Database Schema
 Unified transaction view `v_transactions` (`store_sales` UNION ALL `store_returns`, 3.17M rows) joined to 4 dimensions: `date_dim`, `store`, `customer`, `item`.
