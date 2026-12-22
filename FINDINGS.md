@@ -27,6 +27,7 @@ Times are average seconds per question, one figure per run. Speedups compare the
 - Gemma E4B has only one run each way.
 - Some prompt examples overlap with the test questions, which may help n-gram more than a real workload would.
 - MTP plus n-gram didn't reliably help Gemma E2B and slowed Gemma E4B. A DFlash draft model for Qwen3-4B was slower than n-gram.
+- N-gram looks promising on Nanbeige 4.3-3B: [one run](log/experiments/20261222_120331_nanbeige4.3-3b.json) averaged 9.05s at 85%, against 23.64s at 70% without it. It needs a repeat before the preset changes. In one Bonsai 2 9B run, n-gram was slower.
 
 ### The query Qwen3 missed
 
@@ -89,7 +90,7 @@ For new runs, use a compatible NVIDIA driver, leave port 8080 free and allow spa
 
 ### Usage
 
-With no arguments, [slm_benchmark.py](slm_benchmark.py) scores saved logs and refreshes [chart.png](chart.png) without opening the database, downloading models or starting inference.
+With no arguments, [slm_benchmark.py](slm_benchmark.py) scores saved logs and refreshes [chart.png](chart.png) and the data behind the [dashboard](docs/index.html) without opening the database, downloading models or starting inference.
 
 ```powershell
 python slm_benchmark.py
@@ -142,5 +143,6 @@ The `bonsai2-9b` preset uses the [upstream-compatible Q2_0 weights](https://hugg
 ├── semantic_models/      # semantic_model_simplified.yaml
 ├── questions/            # questions.json (20 test questions)
 ├── log/                  # JSON logs per model run (includes model_config used)
+├── docs/                 # Interactive dashboard: index.html and generated data.js
 └── LICENSE               # MIT License
 ```

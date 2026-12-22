@@ -1057,6 +1057,60 @@ def _compare_stored_results(ref_result, model_result, rtol=0.005, *, result_trun
     return _compare_dataframes(ref_df, mod_df, rtol=rtol)
 
 
+def _verdict(record, ref_map):
+    if record.get('error_details'):
+        return 'error'
+    if record['nbr'] not in ref_map:
+        return 'no_baseline'
+    return _compare_stored_results(ref_map[record['nbr']], record.get('result', []),
+                                   result_truncated=bool(record.get('result_truncated')))
+
+
+def export_dashboard_data():
+    """Write scored runs, SQL and result previews to docs/data.js for the dashboard."""
+    baseline = next(_sql_runs(model0), None)
+    if not baseline:
+        raise ValueError(f"No SQL baseline found for {model0} at SF={SF}")
+    ref_map = {r['nbr']: r.get('result', []) for r in baseline if not r.get('error_details')}
+    prompt_name = pathlib.Path(test_semantic_model_url).stem
+
+    def answer(r):
+        rows = r.get('result') or []
+        return {'sql': r.get('sql_query'), 'rows': rows[:3], 'row_count': r.get('result_count', len(rows))}
+
+    runs = []
+    for log_subdir in ('log', 'log/experiments'):
+        for records in _sql_runs(since='20260413', log_subdir=log_subdir):
+            first = records[0]
+            if first['model'] == model0 or first.get('semantic_model') != prompt_name:
+                continue
+            runs.append({
+                'model': first['model'],
+                'timestamp': first['timestamp'],
+                'experiment': log_subdir != 'log',
+                'build': first.get('llama_cpp_version'),
+                'spec_type': (first.get('model_config') or {}).get('spec_type'),
+                'answers': {r['nbr']: {
+                    **answer(r),
+                    'verdict': _verdict(r, ref_map),
+                    'seconds': r.get('duration_s', 0),
+                    'generation_s': r.get('generation_s', 0),
+                    'tokens': r.get('completion_tokens', 0),
+                    'error': r.get('error_details'),
+                } for r in records},
+            })
+    data = {
+        'reference_model': model0,
+        'questions': [{'nbr': r['nbr'], 'question': r.get('question', ''), **answer(r)}
+                      for r in sorted(baseline, key=lambda r: r['nbr'])],
+        'runs': sorted(runs, key=lambda r: r['timestamp']),
+    }
+    path = pathlib.Path(output_dir) / 'docs' / 'data.js'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f'window.BENCH = {json.dumps(data, separators=(",", ":"))};\n', encoding='utf-8')
+    print(f'Dashboard data saved to {path}')
+
+
 def analyze_all_runs(date=None, log_subdir='log'):
     """Score stored results from log_subdir against the baseline in log/ (no SQL re-execution)."""
     baseline_records = next(_sql_runs(model0), None)
@@ -1077,19 +1131,9 @@ def analyze_all_runs(date=None, log_subdir='log'):
             continue
         scores = []
         for r in records:
-            if r.get('error_details'):
-                correct = False
-            elif r['nbr'] not in ref_map:
-                correct = False
-            else:
-                verdict = _compare_stored_results(
-                    ref_map[r['nbr']], r.get('result', []),
-                    result_truncated=bool(r.get('result_truncated')),
-                )
-                correct = verdict == 'exact'
             tps = r.get('tokens_per_s')
             scores.append({
-                'correct': correct,
+                'correct': _verdict(r, ref_map) == 'exact',
                 'duration_s': r.get('duration_s', 0),
                 'tokens_per_s': tps,
                 'completion_tokens': r.get('completion_tokens', 0),
@@ -1781,6 +1825,7 @@ def main(argv=None):
     print(runs[['timestamp', 'model', 'accuracy_percent', 'avg_duration_per_question',
                 'avg_tokens_per_s', 'server_errors']].to_string(index=False))
     plot_results(runs, show=False)
+    export_dashboard_data()
 
 
 if __name__ == '__main__':

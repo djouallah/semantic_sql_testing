@@ -175,6 +175,11 @@ def test_cli_charts_saved_history_without_inference(tmp_path, monkeypatch, capsy
     assert '20260412_120000' not in summary and '20260701_120000' not in summary
     assert (tmp_path / 'chart.png').is_file()
 
+    script = (tmp_path / 'docs' / 'data.js').read_text(encoding='utf-8')
+    data = json.loads(script.removeprefix('window.BENCH = ').rstrip().removesuffix(';'))
+    assert [r['model'] for r in data['runs']] == ['first', 'second']
+    assert data['runs'][0]['answers']['1']['verdict'] == 'exact'
+
 
 def test_experiment_logs_overrides_and_draft_counts_without_charting(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
