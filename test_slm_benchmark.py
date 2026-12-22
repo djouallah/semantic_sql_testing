@@ -1,7 +1,6 @@
 import json
 from unittest.mock import MagicMock, Mock
 
-import duckdb
 import pytest
 
 import slm_benchmark as bench
@@ -58,41 +57,12 @@ def test_prompt_overrides_apply_to_one_run_and_its_feedback(tmp_path, monkeypatc
 
     invalid = tmp_path / 'invalid.yaml'
     invalid.write_text('semantic_model: []', encoding='utf-8')
-    for source in (invalid, 'malloy', 'boring'):
-        with pytest.raises(ValueError):
-            bench.run_test('bad', source)
+    with pytest.raises(ValueError):
+        bench.run_test('bad', invalid)
     assert bench.start_server.call_count == 2
 
 
-def test_retired_runs_do_not_displace_sql_or_unmarked_baseline(tmp_path, monkeypatch):
-    monkeypatch.setattr(bench, 'output_dir', str(tmp_path))
-    log = tmp_path / 'log'
-    log.mkdir()
-
-    def save(day, model, suffix='', **metadata):
-        timestamp = f'202604{day:02d}_123456'
-        row = dict(model=model, timestamp=timestamp, SF=1, question='One?', nbr=1, duration_s=1,
-                   sql_query='SELECT 1 AS n', result=[{'n': 1}], error_details=None, **metadata)
-        (log / f'{timestamp}_{model}{suffix}.json').write_text(json.dumps([row]), encoding='utf-8')
-
-    save(1, bench.model0)
-    save(2, 'control', semantic_model='semantic_model_simplified')
-    save(3, 'control', semantic_model='boring', feedback_iterations=1)
-    save(4, 'control', suffix='_malloy')
-    save(5, 'other', semantic_model='malloy')
-    assert [r[0]['timestamp'] for r in bench._sql_runs('control')] == ['20260402_123456']
-    scores = bench.analyze_all_runs('2026-04-02')
-    assert scores['model'].tolist() == ['control']
-    assert scores['accuracy_percent'].tolist() == [100]
-    with duckdb.connect() as con:
-        monkeypatch.setattr(bench, 'con', con)
-        latest = bench.analyze_results()
-        assert latest['model'].tolist() == ['control']
-        assert latest['correct'].tolist() == [1]
-        assert bench.duckdb.sql("SELECT timestamp FROM results_filtered WHERE model = 'control'").fetchall() == [('20260402_123456',)]
-
-
-def test_strict_scoring_rejects_extra_columns_in_both_paths():
+def test_strict_scoring_rejects_extra_columns():
     ref_rows = [{'cat': 'Books', 'total': 100.0}, {'cat': 'Music', 'total': 200.0}]
     reordered = [{'amt': 200.4, 'category': 'Music'}, {'amt': 99.8, 'category': 'Books'}]
     extra_col = [{'cat': 'Books', 'total': 100.0, 'extra': 1}, {'cat': 'Music', 'total': 200.0, 'extra': 2}]
@@ -103,13 +73,6 @@ def test_strict_scoring_rejects_extra_columns_in_both_paths():
     assert bench._compare_stored_results(ref_rows, wrong_val) == 'mismatch'
     assert bench._compare_stored_results(ref_rows, ref_rows[:1]) == 'row_mismatch'
     assert bench._compare_stored_results(ref_rows, [], result_truncated=True) == 'row_mismatch'
-
-    with duckdb.connect() as con:
-        ref_sql = "SELECT * FROM (VALUES ('Books', 100.0), ('Music', 200.0)) t(cat, total)"
-        reordered_sql = "SELECT * FROM (VALUES (200.4, 'Music'), (99.8, 'Books')) t(amt, category)"
-        superset_sql = "SELECT * FROM (VALUES ('Books', 100.0, 1), ('Music', 200.0, 2)) t(cat, total, extra)"
-        assert bench.compare_query_results(ref_sql, reordered_sql, con) == 'exact'
-        assert bench.compare_query_results(ref_sql, superset_sql, con) == 'superset'
 
 
 def test_ask_question_truncates_oversized_results(tmp_path, monkeypatch):

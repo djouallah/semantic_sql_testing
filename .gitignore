@@ -10,14 +10,8 @@ models/
 __pycache__/
 *.pyc
 
-# Baseline generator (internal tool, not needed in repo)
-generate_baseline.py
-
 # PowerBI file
 *.pbix
-
-# PowerPoint (already in remote, will be kept)
-# semantic_model.pptx
 
 # Claude Code config
 .claude/
@@ -27,7 +21,6 @@ CLAUDE.md
 Thumbs.db
 .DS_Store
 llama_server.log
-log/20260329_230430_gemma3-4b.json
 
 # Rejected benchmark runs kept locally
 /log/failed/

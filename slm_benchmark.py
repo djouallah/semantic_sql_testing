@@ -18,7 +18,6 @@ import requests
 import duckdb
 import pandas as pd
 import numpy as np
-import psutil
 import yaml
 
 # ============================================
@@ -257,24 +256,6 @@ def update_llama_cpp():
 def is_port_in_use(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         return s.connect_ex(('127.0.0.1', port)) == 0
-
-
-def kill_process_on_port(port):
-    try:
-        connections = psutil.net_connections()
-    except (psutil.AccessDenied, AttributeError):
-        connections = []
-    for conn in connections:
-        if conn.laddr.port == port and conn.pid:
-            try:
-                proc = psutil.Process(conn.pid)
-                print(f"Killing existing process on port {port}: {proc.name()} (PID: {conn.pid})")
-                proc.kill()
-                time.sleep(2)
-                return True
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-    return False
 
 
 def download_model_if_missing(model_name):
@@ -566,8 +547,6 @@ def _read_text(url_or_path):
 def load_semantic_model(url_or_path: str) -> str:
     """Render OSI YAML or read a plain-text SQL prompt from a file or URL."""
     path = str(url_or_path).split('?', 1)[0]
-    if path.lower() in ('malloy', 'boring') or path.lower().endswith('.malloy'):
-        raise ValueError("Expected an OSI YAML file or a plain-text SQL prompt")
     prompt = _read_text(url_or_path).strip()
     if path.lower().endswith(('.yaml', '.yml')) or prompt.startswith('version:'):
         parsed = yaml.safe_load(prompt)
@@ -1049,48 +1028,10 @@ def _compare_dataframes(ref_df, mod_df, rtol=0.005):
     return 'mismatch'
 
 
-def compare_query_results(ref_sql, model_sql, connection, rtol=0.005):
-    """Compare two SQL query results by re-executing them and matching columns by value similarity."""
-    try:
-        ref_df = connection.execute(ref_sql).fetchdf()
-    except Exception:
-        return 'error'
-    try:
-        model_df = connection.execute(model_sql).fetchdf()
-    except Exception:
-        return 'error'
-    return _compare_dataframes(ref_df, model_df, rtol=rtol)
-
-
-def display_side_by_side(nbr, model1, model2):
-    """Display results from two models side by side for a given question."""
-    print(f"question {nbr} : " + duckdb.execute("SELECT question FROM results_filtered WHERE nbr = ?", [nbr]).fetchone()[0])
-    try:
-        query = "SELECT sql_query FROM results_filtered WHERE nbr = ? AND model = ?"
-        sql_query1 = duckdb.execute(query, [nbr, model1]).fetchone()[0]
-        sql_query2 = duckdb.execute(query, [nbr, model2]).fetchone()[0]
-        df1 = con.sql(sql_query1).df()
-        df2 = con.sql(sql_query2).df()
-        side_by_side = pd.concat([df1, df2], axis=1, keys=[model1, model2])
-        print(side_by_side)
-        print(f"{model1} SQL Query:")
-        print("--------------------")
-        print(sql_query1)
-        print("\n")
-        print(f"{model2} SQL Query:")
-        print("--------------------")
-        print(sql_query2)
-        print("\n")
-    except Exception as e:
-        print(f"Error executing query for nbr {nbr}: {e}")
-
-
 def _sql_runs(model_name=None, since=None, log_subdir='log'):
     """Yield SQL runs newest first, including older logs without semantic model metadata."""
     log_dir = pathlib.Path(output_dir) / log_subdir
     for path in sorted(log_dir.glob('*.json'), reverse=True):
-        if path.stem.lower().endswith(('_malloy', '_boring')):
-            continue
         if model_name and model_name not in path.stem:
             continue
         if since and path.name[:15] < since and model0 not in path.stem:
@@ -1101,119 +1042,7 @@ def _sql_runs(model_name=None, since=None, log_subdir='log'):
             continue
         if model_name and rows[0]['model'] != model_name:
             continue
-        if any(r.get('semantic_model') in ('malloy', 'boring') for r in rows):
-            continue
         yield rows
-
-
-def analyze_results():
-    """Validate the latest SQL run of each model against the baseline."""
-    baseline = model0
-    columns = ['model', 'timestamp', 'nbr', 'question', 'sql_query', 'error_details',
-               'duration_s', 'feedback_iterations']
-    latest = {}
-    for rows in _sql_runs():
-        model = rows[0]['model']
-        if model not in latest or rows[0]['timestamp'] > latest[model][0]['timestamp']:
-            latest[model] = [{key: r.get(key) for key in columns} for r in rows]
-    if baseline not in latest:
-        raise ValueError(f"No SQL baseline found for {baseline} at SF={SF}")
-
-    latest_rows = pd.DataFrame([row for run in latest.values() for row in run])
-    duckdb.sql("CREATE OR REPLACE TEMP TABLE results_filtered AS SELECT * FROM latest_rows")
-
-    eval_models = sorted(set(latest) - {baseline})
-    print(f"Evaluating {len(eval_models)} models: {', '.join(eval_models)}")
-
-    ref_queries = duckdb.sql(f"""
-        SELECT nbr, sql_query, error_details
-        FROM results_filtered WHERE model = '{baseline}'
-        ORDER BY nbr
-    """).df()
-    ref_map = {row['nbr']: row['sql_query'] for _, row in ref_queries.iterrows()
-               if row['error_details'] is None or str(row['error_details']) == 'None'}
-
-    q_labels = duckdb.sql(f"""
-        SELECT DISTINCT nbr, question FROM results_filtered ORDER BY nbr
-    """).df()
-    q_map = dict(zip(q_labels['nbr'], q_labels['question']))
-
-    all_details = []
-    all_summaries = []
-
-    for comp_model in eval_models:
-        model_queries = duckdb.sql(f"""
-            SELECT nbr, sql_query, error_details, duration_s,
-                   COALESCE(feedback_iterations, 0) as feedback_iterations
-            FROM results_filtered WHERE model = '{comp_model}'
-            ORDER BY nbr
-        """).df()
-
-        scores = []
-        for _, mrow in model_queries.iterrows():
-            nbr = int(mrow['nbr'])
-            has_error = mrow['error_details'] is not None and str(mrow['error_details']) != 'None'
-
-            if has_error:
-                verdict = 'error'
-            elif nbr not in ref_map:
-                verdict = 'no_baseline'
-            else:
-                verdict = compare_query_results(ref_map[nbr], mrow['sql_query'], con)
-
-            is_correct = verdict == 'exact'
-            is_raw_correct = is_correct and int(mrow['feedback_iterations']) == 0
-            scores.append({
-                'model': comp_model, 'nbr': nbr, 'verdict': verdict,
-                'correct': is_correct,
-                'raw_correct': is_raw_correct,
-                'duration_s': mrow['duration_s'],
-                'feedback_iterations': mrow['feedback_iterations']
-            })
-            all_details.append({
-                'model': comp_model, 'nbr': nbr,
-                'question': q_map.get(nbr, '')[:60],
-                'verdict': verdict,
-                'correct': 'Y' if is_correct else '',
-                'duration_s': mrow['duration_s']
-            })
-
-        scores_df = pd.DataFrame(scores)
-        n_correct = int(scores_df['correct'].sum())
-        n_raw_correct = int(scores_df['raw_correct'].sum())
-        n_total = len(scores_df)
-
-        all_summaries.append({
-            'model': comp_model,
-            'correct': n_correct,
-            'incorrect': n_total - n_correct,
-            'accuracy_percent': round(n_correct / max(n_total, 1) * 100, 1),
-            'raw_accuracy_percent': round(n_raw_correct / max(n_total, 1) * 100, 1),
-            'avg_duration_per_question': round(scores_df['duration_s'].mean(), 2),
-            'total_feedback_iterations': int(scores_df['feedback_iterations'].sum()),
-        })
-
-    if all_details:
-        detail_df = pd.DataFrame(all_details)
-        pivot = detail_df.pivot(index='nbr', columns='model', values='verdict')
-        pivot.columns.name = None
-        pivot.index.name = 'Q#'
-        pivot.insert(0, 'question', pivot.index.map(lambda n: q_map.get(n, '')[:55]))
-        print("\nPer-question validation:")
-        print(pivot.to_string())
-
-    if all_summaries:
-        comparison_table = pd.DataFrame(all_summaries)
-        comparison_table = comparison_table.sort_values('accuracy_percent', ascending=False).reset_index(drop=True)
-    else:
-        comparison_table = pd.DataFrame(columns=[
-            'model', 'correct', 'incorrect', 'accuracy_percent', 'raw_accuracy_percent',
-            'avg_duration_per_question', 'total_feedback_iterations'
-        ])
-
-    print("\nSummary:")
-    print(comparison_table.to_string(index=False))
-    return comparison_table
 
 
 def _compare_stored_results(ref_result, model_result, rtol=0.005, *, result_truncated=False):
@@ -1829,165 +1658,6 @@ def plot_results(comparison_table, models=None, semantic_model=None, *, show=Tru
     if show:
         plt.show()
     return fig
-
-
-def plot_model_history(all_runs, model_name):
-    """Plot all runs of a single model over time: accuracy vs duration, labeled by date.
-
-    Args:
-        all_runs: DataFrame from analyze_all_runs()
-        model_name: exact model name string (must match 'model' column)
-    """
-    import matplotlib.pyplot as plt
-    import numpy as np
-
-    mdf = all_runs[all_runs['model'] == model_name].copy()
-    if mdf.empty:
-        print(f"No runs found for model '{model_name}'")
-        return
-
-    mdf = mdf.sort_values('timestamp')
-    mdf['run_label'] = mdf['timestamp'].str[:10]  # YYYY-MM-DD
-
-    sem_col = 'semantic_model' if 'semantic_model' in mdf.columns else None
-    unique_sem = sorted(mdf[sem_col].fillna('semantic_model').unique()) if sem_col else ['semantic_model']
-    sem_markers = {s: m for s, m in zip(unique_sem, ['o', 'D', 's', '^', 'v'])}
-
-    cmap = plt.cm.plasma
-    n = len(mdf)
-    colors = [cmap(i / max(n - 1, 1)) for i in range(n)]
-
-    fig, ax = plt.subplots(figsize=(12, 7))
-
-    for idx, (_, row) in enumerate(mdf.iterrows()):
-        sem = (row[sem_col] if sem_col else None) or 'semantic_model'
-        ax.scatter(row['avg_duration_per_question'], row['accuracy_percent'],
-                   c=[colors[idx]], marker=sem_markers.get(sem, 'o'),
-                   s=80, edgecolors='black', linewidth=1.5, zorder=3)
-        ax.annotate(row['run_label'], (row['avg_duration_per_question'], row['accuracy_percent']),
-                    xytext=(6, 4), textcoords='offset points', fontsize=9)
-
-    # Color bar to show chronological order
-    sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, max(n - 1, 1)))
-    sm.set_array([])
-    cbar = fig.colorbar(sm, ax=ax, pad=0.01)
-    cbar.set_label('Run order (older → newer)', fontsize=10)
-    cbar.set_ticks([0, max(n - 1, 1)])
-    cbar.set_ticklabels(['oldest', 'newest'])
-
-    if len(unique_sem) > 1:
-        import matplotlib.lines as mlines
-        sem_handles = [mlines.Line2D([], [], color='grey', marker=sem_markers[s],
-                                     linestyle='None', markersize=7, label=s) for s in unique_sem]
-        ax.legend(handles=sem_handles, loc='lower left', fontsize=9, title='Semantic model')
-
-    ax.set_xlabel('Avg Duration (seconds) - lower is better', fontsize=12, fontweight='bold')
-    ax.set_ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    llama_version = _llama_version()
-    ax.set_title(f'{model_name} — History ({n} runs)\n(NVIDIA RTX A2000 Laptop, 4 GB VRAM, llama.cpp {llama_version})',
-                 fontsize=13, fontweight='bold')
-    ax.set_xlim(0, 60)
-    ax.set_ylim(0, 100)
-    ax.set_xticks(np.arange(0, 65, 5))
-    ax.set_yticks(np.arange(0, 110, 10))
-    ax.grid(True, alpha=0.3)
-    ax.add_patch(plt.matplotlib.patches.Rectangle(
-        (0, 95), 5, 5, transform=ax.transData,
-        facecolor='#00cc44', alpha=0.12, zorder=0
-    ))
-
-    plt.tight_layout()
-    safe_name = model_name.replace('/', '_').replace('\\', '_')
-    chart_path = os.path.join(output_dir, f'chart_history_{safe_name}.png')
-    plt.savefig(chart_path, dpi=150, bbox_inches='tight')
-    print(f'Chart saved to {chart_path}')
-    plt.show()
-
-
-def plot_tokens(model_name):
-    """Bar chart of completion tokens per question for the latest run of a model."""
-    import matplotlib.pyplot as plt
-    import numpy as np
-    records = next(_sql_runs(model_name), None)
-    if not records:
-        print(f'No log files found for model: {model_name}')
-        return
-
-    records = sorted(records, key=lambda r: r.get('nbr', 0))
-    labels = [f"Q{r['nbr']}" for r in records]
-    values = [r.get('completion_tokens', 0) or 0 for r in records]
-    colors = ['#1f77b4' for r in records]
-
-    fig, ax = plt.subplots(figsize=(14, 6))
-    x = np.arange(len(labels))
-    bars = ax.bar(x, values, color=colors, edgecolor='black', linewidth=0.8, width=0.7)
-
-    for bar, val in zip(bars, values):
-        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + max(values) * 0.01,
-                str(val), ha='center', va='bottom', fontsize=8)
-
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=9)
-    ax.set_ylabel('Completion Tokens', fontsize=12, fontweight='bold')
-    ts = records[0]['timestamp']
-    ax.set_title(f'Completion Tokens per Question — {model_name} ({ts})', fontsize=13, fontweight='bold')
-    ax.grid(True, axis='y', alpha=0.3)
-
-    plt.tight_layout()
-    tokens_chart_path = os.path.join(output_dir, 'chart_tokens.png')
-    plt.savefig(tokens_chart_path, dpi=150, bbox_inches='tight')
-    print(f'Chart saved to {tokens_chart_path}')
-    plt.show()
-
-
-def plot_tokens_per_s(comparison_table):
-    """Plot scatter chart of Tokens/s vs Accuracy. Only shows models with tokens_per_s data."""
-    import matplotlib.pyplot as plt
-
-    if 'avg_tokens_per_s' not in comparison_table.columns or not comparison_table['avg_tokens_per_s'].notna().any():
-        print("No tokens/s data available yet.")
-        return
-
-    base_colors = ['#1f77b4', '#2e8b57', '#ff8c00', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf']
-    has_all_runs = 'timestamp' in comparison_table.columns
-
-    df = comparison_table.dropna(subset=['avg_tokens_per_s'])
-
-    plt.figure(figsize=(12, 7))
-
-    if has_all_runs:
-        unique_models = sorted(df['model'].unique())
-        model_color = {m: base_colors[i % len(base_colors)] for i, m in enumerate(unique_models)}
-
-        for model in unique_models:
-            mdf = df[df['model'] == model].sort_values('timestamp')
-            x = mdf['avg_tokens_per_s'].tolist()
-            y = mdf['accuracy_percent'].tolist()
-            plt.scatter(x, y, c=model_color[model], s=60, alpha=0.7, edgecolors='black', linewidth=1.5, label=model, zorder=3)
-
-        plt.legend(loc='lower left', fontsize=10)
-        n_label = f'{len(unique_models)} models, {len(df)} runs'
-        all_tps = df['avg_tokens_per_s'].tolist()
-    else:
-        models = df['model'].tolist()
-        accuracy = df['accuracy_percent'].tolist()
-        tps = df['avg_tokens_per_s'].tolist()
-        colors = (base_colors * ((len(models) // len(base_colors)) + 1))[:len(models)]
-        plt.scatter(tps, accuracy, c=colors, s=60, alpha=0.7, edgecolors='black', linewidth=2)
-        for i, model in enumerate(models):
-            plt.annotate(model, (tps[i], accuracy[i]), xytext=(5, 5), textcoords='offset points', fontsize=10)
-        n_label = f'{len(models)} models'
-        all_tps = tps
-
-    plt.xlabel('Avg Tokens/s - higher is better', fontsize=12, fontweight='bold')
-    plt.ylabel('Accuracy (%)', fontsize=12, fontweight='bold')
-    llama_version = _llama_version()
-    plt.title(f'Text to SQL: Tokens/s vs Accuracy ({n_label})\n(NVIDIA RTX A2000 Laptop, 4 GB VRAM, 32 GB RAM, llama.cpp {llama_version})', fontsize=14, fontweight='bold')
-    plt.grid(True, alpha=0.3)
-    plt.xlim(0, max(all_tps) * 1.1 if all_tps and max(all_tps) > 0 else 10)
-    plt.ylim(0, 105)
-    plt.tight_layout()
-    plt.show()
 
 
 def run_test(model_name, semantic_model=None, *, log_subdir='log'):

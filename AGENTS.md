@@ -57,7 +57,7 @@ Unified transaction view `v_transactions` (`store_sales` UNION ALL `store_return
 
 ## Evaluation & Tests
 - Baseline: Claude Opus 4.6 (`log/20260307_131621_claude-opus-4-6.json`)
-- Strict exact match: both `compare_query_results()` and `_compare_stored_results()` share `_compare_dataframes()`, requiring 100% row match (0.5% relative numeric tolerance, column order ignored) and rejecting extra columns (`superset`).
+- Strict exact match: `_compare_stored_results()` uses `_compare_dataframes()`, requiring 100% row match (0.5% relative numeric tolerance, column order ignored) and rejecting extra columns (`superset`).
 - Chart (`plot_results`): unified single-panel H1 → H2 Duration vs Accuracy plot (`0–45s`, `75–100%`), Pareto frontiers, same-model speedup arrows, and direct H2 labels.
 - Run tests: `pytest -v`
 

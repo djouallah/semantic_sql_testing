@@ -61,7 +61,7 @@ The same instructions and worked SQL examples go into the initial prompt and the
 2. The scorer compares the final result with the [saved Claude Opus 4.6 reference](log/20260307_131621_claude-opus-4-6.json). Every row must match. Column order does not matter, extra columns fail, and floating-point values allow 0.5% relative error.
 3. Accuracy is the fraction of questions answered correctly after feedback. Each question is worth five percentage points. Time per question includes generation, SQL execution and feedback. Output tokens count all model responses across the 20 questions, excluding input prompts.
 
-`analyze_all_runs()` scores stored results and counts server errors separately. A failed initial request counts as wrong. A failed confirmation leaves the successful query result in place. `analyze_results()` can instead re-execute the latest SQL for each model. Both skip archived non-SQL runs.
+`analyze_all_runs()` scores stored results and counts server errors separately. A failed initial request counts as wrong. A failed confirmation leaves the successful query result in place.
 
 ### Reading the chart and table
 
@@ -82,7 +82,7 @@ The published runs used an NVIDIA RTX A2000 Laptop GPU with 4 GB of VRAM, 32 GB 
 From the repository root, install the Python dependencies:
 
 ```powershell
-python -m pip install duckdb pandas numpy "matplotlib>=3.7" requests psutil PyYAML
+python -m pip install duckdb pandas numpy "matplotlib>=3.7" requests PyYAML
 ```
 
 For new runs, use a compatible NVIDIA driver, leave port 8080 free and allow space for llama.cpp and the selected model files.
@@ -137,7 +137,7 @@ The `bonsai2-9b` preset uses the [upstream-compatible Q2_0 weights](https://hugg
 
 ```
 ├── slm_benchmark.py      # Benchmark and chart command
-├── data/                 # DS01.duckdb and build_benchmark.py
+├── data/                 # DS01.duckdb (created on first run)
 ├── models_config.json    # Model registry (paths, sampling params, reasoning budget)
 ├── semantic_models/      # semantic_model_simplified.yaml
 ├── questions/            # questions.json (20 test questions)
