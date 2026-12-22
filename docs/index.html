@@ -18,18 +18,26 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, "Segoe UI", sans-serif; }
-main { max-width: 1080px; margin: 0 auto; padding: 40px 20px 80px; }
-h1 { font-size: clamp(1.8rem, 4.5vw, 2.7rem); line-height: 1.15; margin: 0 0 12px; max-width: 22ch; }
-h2 { font-size: 1.45rem; margin: 64px 0 6px; }
+main { max-width: 1240px; margin: 0 auto; padding: 16px 20px 20px; }
+h1 { font-size: clamp(1.3rem, 3vw, 1.7rem); line-height: 1.2; margin: 0 0 10px; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 20px; }
+h2 { font-size: 1.2rem; margin: 0 0 4px; }
 h3 { font-size: 1rem; margin: 0 0 6px; }
-p { max-width: 70ch; margin: 0 0 14px; }
+p { max-width: 150ch; margin: 0 0 8px; }
 .muted, small { color: var(--muted); }
 a { color: var(--accent); }
-nav { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 20px; margin: 30px 0 0; border-block: 1px solid var(--line); padding: 20px 0; }
-.facts b { display: block; font-size: 1.7rem; line-height: 1.2; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-top: 14px; }
+[role=tablist] { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+[role=tab] { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 14px; font-size: 1rem; white-space: nowrap; }
+[role=tab][aria-selected=true] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+[role=tab]:focus-visible { outline-offset: -3px; }
+[hidden] { display: none !important; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 20px; margin: 10px 0; }
+.facts b { display: block; font-size: 1.3rem; line-height: 1.2; }
+.facts span { display: block; font-size: .85rem; line-height: 1.35; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-top: 10px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.filters { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.filters .controls { gap: 6px; } .filters button { font-size: .8rem; padding: 3px 8px; }
 button, select { font: inherit; font-size: .9rem; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
 button:hover, select:hover { border-color: var(--accent); }
 button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -50,23 +58,30 @@ svg .axis { fill: var(--muted); }
 .tokens span { padding: 1px 3px; margin-right: 3px; border-radius: 3px; white-space: nowrap; }
 .tokens .hit { background: var(--good-bg); color: var(--good); }
 .tokens .miss { background: var(--bad-bg); color: var(--bad); text-decoration: line-through; }
-.bar-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 5px 0; font-size: .9rem; }
+.bar-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 3px 0; font-size: .9rem; }
 .bar { height: 22px; border-radius: 3px; min-width: 2px; }
 .bar-line { display: flex; align-items: center; gap: 8px; }
-.group { padding: 12px 0; border-top: 1px solid var(--line); }
+.group { padding: 8px 0; border-top: 1px solid var(--line); }
 .group:first-child { border-top: 0; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; font-size: .85rem; }
 .grid th, .grid td { padding: 0; text-align: center; font-weight: 400; }
 .grid th:first-child { text-align: left; padding-right: 12px; white-space: nowrap; }
-.grid button { width: 38px; height: 30px; padding: 0; border-radius: 4px; border-color: transparent; font-size: .8rem; margin: 1px; }
-.grid thead th { color: var(--muted); }
+.explorer { display: grid; gap: 12px; }
+.explorer > div { min-width: 0; margin: 0; padding: 8px 12px; }
+@media (min-width: 900px) {
+  .explorer { grid-template-columns: auto minmax(0, 1fr); }
+  .explorer > #detail { height: max(440px, calc(100vh - 258px)); overflow: auto; }
+}
+.grid thead th { font-size: .68rem; line-height: 1.15; width: 48px; padding-bottom: 4px; vertical-align: bottom; }
+.grid button { display: block; width: 44px; height: max(17px, calc((100vh - 345px) / 20 - 2px)); max-height: 30px; padding: 0; border-radius: 4px; border-color: transparent; font-size: .75rem; line-height: 1; margin: 1px; }
+.grid th { color: var(--muted); font-size: .75rem; }
 .c-good { background: var(--good-bg); color: var(--good); } .c-mid { background: var(--mid-bg); } .c-bad { background: var(--bad-bg); color: var(--bad); }
 .grid button[aria-pressed=true] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
 .compare > div { min-width: 0; }
-pre { background: var(--code); border-radius: 6px; padding: 12px; overflow: auto; max-height: 380px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 0 0 10px; }
-.result td, .result th { border-bottom: 1px solid var(--line); padding: 4px 12px 4px 0; text-align: left; white-space: nowrap; }
+pre { background: var(--code); border-radius: 6px; padding: 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: max(200px, calc(100vh - 520px)); font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 0 0 10px; }
+.result td, .result th { border-bottom: 1px solid var(--line); padding: 2px 12px 2px 0; text-align: left; white-space: nowrap; }
 .verdict { font-weight: 600; } .verdict.ok { color: var(--good); } .verdict.no { color: var(--bad); }
 details { border-top: 1px solid var(--line); padding: 10px 0; } details:last-of-type { border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; }
@@ -75,24 +90,28 @@ summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; }
 <body>
 <main>
 <header>
-  <h1>Small models now write good SQL, fast, on a laptop</h1>
-  <p id="lead"></p>
-  <nav aria-label="Sections"><a href="#speed">Speed and accuracy</a><a href="#how">How guessing works</a><a href="#proof">Does it really help?</a><a href="#sql">See the SQL</a><a href="#words">Words explained</a></nav>
-  <div class="facts" id="facts"></div>
+  <div class="top"><h1>Small models now write good SQL, fast, on a laptop</h1><a href="https://github.com/djouallah/semantic_sql_testing">Code and logs</a></div>
+  <div role="tablist" aria-label="Dashboard">
+    <button role="tab" id="tab-speed" aria-controls="speed">Results</button>
+    <button role="tab" id="tab-how" aria-controls="how">How guessing works</button>
+    <button role="tab" id="tab-proof" aria-controls="proof">Does it really help?</button>
+    <button role="tab" id="tab-sql" aria-controls="sql">See the SQL</button>
+    <button role="tab" id="tab-words" aria-controls="words">Words explained</button>
+  </div>
 </header>
 
-<section id="speed">
-  <h2>Speed and accuracy</h2>
-  <p>Each dot is one full run of 20 questions. Higher is more accurate and further left is faster, so the top left is best. The green box is the goal: at least 95% correct in under 5 seconds. Click a dot to see its answers.</p>
+<section id="speed" role="tabpanel" aria-labelledby="tab-speed">
+  <p id="lead"></p>
+  <div class="facts" id="facts"></div>
+  <p>Each dot is one run of 20 questions: hollow for April, solid for December. Top left is best, and the green box is the goal. Click a dot to see its answers.</p>
   <div class="panel">
-    <div class="controls" id="periods"></div>
-    <div class="controls" id="models"></div>
+    <div class="filters"><div class="controls" id="periods"></div><div class="controls" id="models"></div></div>
     <div id="scatter"></div>
-    <small>Hollow dots are April 2026, solid dots are December 2026. Lines join each model's average in April to its average in December. One question is worth 5 points, so runs 5 points apart are close to a tie.</small>
+    <small>Lines join a model's April and December averages. One question is worth 5 points, so a 5-point gap is close to a tie.</small>
   </div>
 </section>
 
-<section id="how">
+<section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
   <h2>How guessing makes a model faster</h2>
   <p>A model normally writes one small piece of text, a <em>token</em>, at a time, and every token takes a full pass through the model. SQL is repetitive, so something much cheaper can guess the next few tokens. The model then checks all the guesses in one pass, keeps the correct ones and throws away the rest.</p>
   <p>Because the model checks every guess, guessing is meant to change speed, not quality.</p>
@@ -109,21 +128,20 @@ summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; }
   </div>
 </section>
 
-<section id="proof">
+<section id="proof" role="tabpanel" aria-labelledby="tab-proof" hidden>
   <h2>Does it really help?</h2>
   <p>Comparing April with December mixes several changes: newer software, better settings and guessing. To isolate guessing, these runs used the same laptop, model files and software on the same day, and only switched guessing on or off.</p>
   <div class="panel" id="bars"></div>
 </section>
 
-<section id="sql">
+<section id="sql" role="tabpanel" aria-labelledby="tab-sql" hidden>
   <h2>See the SQL</h2>
-  <p>Each cell shows how many December runs got that question right. Pick one to compare the model's SQL with the reference. An answer counts only if every row matches. Row order isn't scored, so a correct answer can start with different rows.</p>
+  <p>How many December runs got each question right. Pick a cell to compare the SQL. Every row must match, but row order isn't scored.</p>
   <div class="controls"><span class="muted">Worth a look:</span><button data-example="19">Right query, wrong by 100×</button><button data-example="11">Simple SQL thanks to a good data model</button></div>
-  <div class="panel scroll"><table class="grid" id="grid"></table></div>
-  <div class="panel" id="detail"></div>
+  <div class="explorer"><div class="panel scroll"><table class="grid" id="grid"></table></div><div class="panel" id="detail"></div></div>
 </section>
 
-<section id="words">
+<section id="words" role="tabpanel" aria-labelledby="tab-words" hidden>
   <h2>Words explained</h2>
   <details><summary>Token</summary><p>A small piece of text, often part of a word. Models read and write tokens, so speed is measured in tokens per second.</p></details>
   <details><summary>Speculative decoding</summary><p>The proper name for the guessing trick above.</p></details>
@@ -131,8 +149,8 @@ summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; }
   <details><summary>MTP (multi-token prediction)</summary><p>Guesses with a small add-on trained alongside the model to predict several tokens ahead.</p></details>
   <details><summary>Semantic model</summary><p>A description of the tables, how they join and what each business measure means. Every model here gets the same one. It does a lot of the work: sales and returns are already combined in one view, so "net sales" is one subtraction instead of a complicated join.</p></details>
   <details><summary>Why the same model scores differently each time</summary><p>Models pick words with some randomness, so repeat runs vary by a question or two. That's why every run is shown, not just the best one.</p></details>
+  <details><summary>Test setup</summary><p>NVIDIA RTX A2000 Laptop with 4 GB of GPU memory, llama.cpp, and TPC-DS sample data in DuckDB.</p></details>
 </section>
-<p class="muted" style="margin-top:32px">NVIDIA RTX A2000 Laptop, 4 GB of GPU memory, llama.cpp, TPC-DS data in DuckDB. <a href="https://github.com/djouallah/semantic_sql_testing">Code, logs and method</a></p>
 </main>
 <div id="tip" hidden></div>
 
@@ -164,6 +182,30 @@ const color = m => COLORS[models.indexOf(m) % COLORS.length];
 const of = (model, period) => charted.filter(r => r.model === model && r.period === period);
 const when = r => `${r.timestamp.slice(6, 8)} ${r.period.slice(0, 3)} ${r.timestamp.slice(9, 11)}:${r.timestamp.slice(11, 13)}`;
 
+/* Tabs */
+const tabs = [...document.querySelectorAll('[role=tab]')];
+function showTab(id, push = true) {
+  if (!tabs.some(b => b.getAttribute('aria-controls') === id)) id = 'speed';
+  for (const b of tabs) {
+    const on = b.getAttribute('aria-controls') === id;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+    $(b.getAttribute('aria-controls')).hidden = !on;
+  }
+  $('tip').hidden = true;
+  if (id === 'speed') dispatchEvent(new Event('resize'));
+  if (push && location.hash.slice(1) !== id) history.pushState(null, '', '#' + id);
+  scrollTo(0, 0);
+}
+for (const b of tabs) b.onclick = () => showTab(b.getAttribute('aria-controls'));
+document.querySelector('[role=tablist]').onkeydown = e => {
+  const i = tabs.indexOf(document.activeElement), n = tabs.length;
+  const next = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault(); tabs[next].focus(); tabs[next].click();
+};
+addEventListener('popstate', () => showTab(location.hash.slice(1), false));
+showTab(location.hash.slice(1), false);
+
 /* Headline */
 {
   const m = 'qwen3-4b-instruct-2507', a = of(m, 'April'), d = of(m, 'December');
@@ -191,7 +233,8 @@ function toggles(el, items, set, label) {
   };
 }
 function drawScatter() {
-  const W = 1000, H = 470, L = 56, R = 16, T = 16, B = 46, X = 55, Y0 = 65, Y1 = 102;
+  const el = $('scatter'), W = Math.max(300, el.clientWidth || 1000);
+  const H = Math.min(640, Math.max(280, innerHeight - (el.getBoundingClientRect().top + scrollY) - 62)), L = 48, R = 16, T = 16, B = 46, X = 55, Y0 = 65, Y1 = 102;
   const x = v => L + v / X * (W - L - R), y = v => H - B - (v - Y0) / (Y1 - Y0) * (H - T - B);
   let s = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Seconds per question against accuracy">`;
   s += `<rect x="${x(0)}" y="${y(100)}" width="${x(5) - x(0)}" height="${y(95) - y(100)}" fill="var(--good-bg)"/><text x="${x(5) + 6}" y="${y(100) - 5}" class="axis">Goal</text>`;
@@ -223,13 +266,14 @@ function tip(e) {
 toggles($('periods'), ['April', 'December'], shown.periods, i => i + ' 2026');
 toggles($('models'), models, shown.models, m => `<span class="dot" style="background:${color(m)}"></span>${esc(name(m))}`);
 drawScatter();
+addEventListener('resize', () => { if (!$('speed').hidden) drawScatter(); });
 for (const ev of ['mouseover', 'focusin']) $('scatter').addEventListener(ev, tip);
 for (const ev of ['mouseleave', 'focusout']) $('scatter').addEventListener(ev, () => $('tip').hidden = true);
 addEventListener('scroll', () => $('tip').hidden = true, { passive: true });
 function openRun(e) {
   const el = e.target.closest('.run'); if (!el) return;
   const r = runs[el.dataset.id], miss = Object.entries(r.answers).find(([, a]) => a.verdict !== 'exact');
-  select(r.model, miss ? +miss[0] : 1, r.id); $('detail').scrollIntoView({ block: 'center' });
+  select(r.model, miss ? +miss[0] : 1, r.id); showTab('sql'); $('tab-sql').focus();
 }
 $('scatter').addEventListener('click', openRun);
 $('scatter').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRun(e); } });
@@ -296,14 +340,16 @@ drawSim();
 /* SQL explorer */
 const REASONS = { exact: 'Correct: every row matches', superset: 'Wrong: extra columns', mismatch: 'Wrong: values differ from the reference', row_mismatch: 'Wrong: different number of rows', error: 'Failed: the query did not run', no_baseline: 'No reference answer' };
 let current = {};
+const body = sql => String(sql ?? '').replace(/^(\s*--[^\n]*\n)+/, '');
 const latest = m => of(m, 'December');
 function drawGrid() {
   const q = BENCH.questions;
-  $('grid').innerHTML = `<thead><tr><th>Question</th>${q.map(x => `<th title="${esc(x.question)}">${x.nbr}</th>`).join('')}</tr></thead><tbody>` +
-    models.filter(m => latest(m).length).map(m => `<tr><th scope="row"><span class="dot" style="background:${color(m)}"></span>${esc(name(m))}</th>` + q.map(x => {
+  const ms = models.filter(m => latest(m).length);
+  $('grid').innerHTML = `<thead><tr><th>Question</th>${ms.map(m => `<th scope="col"><span class="dot" style="background:${color(m)};margin:0"></span><br>${esc(name(m))}</th>`).join('')}</tr></thead><tbody>` +
+    q.map(x => `<tr title="${esc(x.question)}"><th scope="row">${x.nbr}</th>` + ms.map(m => {
       const list = latest(m), ok = list.filter(r => r.answers[x.nbr]?.verdict === 'exact').length;
       const cls = ok === list.length ? 'c-good' : ok ? 'c-mid' : 'c-bad';
-      return `<td><button class="${cls}" data-m="${esc(m)}" data-q="${x.nbr}" aria-pressed="${current.m === m && current.q === x.nbr}" aria-label="${esc(name(m))}, question ${x.nbr}: ${ok} of ${list.length} runs correct" title="${esc(x.question)}">${ok}/${list.length}</button></td>`;
+      return `<td><button class="${cls}" data-m="${esc(m)}" data-q="${x.nbr}" aria-pressed="${current.m === m && current.q === x.nbr}" aria-label="${esc(name(m))}, question ${x.nbr}: ${ok} of ${list.length} runs correct">${ok}/${list.length}</button></td>`;
     }).join('') + '</tr>').join('') + '</tbody>';
 }
 function rowsTable(a) {
@@ -319,8 +365,8 @@ function select(m, q, id) {
   $('detail').innerHTML = `<h3>Question ${q}</h3><p>${esc(ref.question)}</p>
     <div class="controls"><label>${esc(name(m))} run <select id="runPick">${list.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${when(r)}: ${r.answers[q]?.verdict === 'exact' ? 'correct' : 'wrong'}, ${sec(r.answers[q]?.seconds ?? 0)}</option>`).join('')}</select></label>
     <span class="verdict ${ok ? 'ok' : 'no'}">${REASONS[a.verdict] || a.verdict}</span><span class="muted">${a.seconds}s, ${a.tokens} tokens</span></div>
-    <div class="compare"><div><h3>${esc(name(m))}</h3><pre tabindex="0">${esc(a.sql)}</pre>${a.error ? `<p class="muted">${esc(a.error)}</p>` : rowsTable(a)}</div>
-    <div><h3>Reference (Claude Opus 4.6)</h3><pre tabindex="0">${esc(ref.sql)}</pre>${rowsTable(ref)}</div></div>`;
+    <div class="compare"><div><h3>${esc(name(m))}</h3><pre tabindex="0">${esc(body(a.sql))}</pre>${a.error ? `<p class="muted">${esc(a.error)}</p>` : rowsTable(a)}</div>
+    <div><h3>Reference (Claude Opus 4.6)</h3><pre tabindex="0">${esc(body(ref.sql))}</pre>${rowsTable(ref)}</div></div>`;
   $('runPick').onchange = e => { select(m, q, +e.target.value); $('runPick').focus(); };
 }
 $('grid').onclick = e => {
@@ -331,7 +377,7 @@ $('grid').onclick = e => {
 document.querySelectorAll('[data-example]').forEach(b => b.onclick = () => {
   const q = +b.dataset.example, m = 'qwen3-4b-instruct-2507';
   const pick = latest(m).filter(r => (r.answers[q].verdict === 'exact') === (q === 11)).sort((x, y) => y.accuracy - x.accuracy)[0];
-  select(m, q, pick?.id); $('detail').scrollIntoView({ block: 'nearest' });
+  select(m, q, pick?.id);
 });
 select('qwen3-4b-instruct-2507', 11);
 </script>
