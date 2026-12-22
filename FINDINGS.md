@@ -11,10 +11,10 @@
 
 ### Where the speedup comes from
 
-Most of the gain comes from speculative decoding: something cheap guesses the next few tokens and the model checks them in one pass. MTP uses a small trained add-on to guess. N-gram copies from text the model has already seen. These runs used the same laptop, model weights and llama.cpp build (b13526) on December 22, changing only the guessing:
+Much of the gain comes from MTP and n-gram support in llama.cpp. These runs used the same laptop, model weights and llama.cpp build (b13526) on December 22, switching only MTP or n-gram on or off:
 
-| Model | No guessing | With guessing | Speedup |
-|-------|------------:|--------------:|--------:|
+| Model | Off | On | Speedup |
+|-------|----:|---:|--------:|
 | Gemma 4 E4B, MTP | [39.43s](log/experiments/20261222_105952_gemma4-e4b.json) | [13.16s](log/experiments/20261222_105413_gemma4-e4b.json) | 3.0× |
 | Qwen3-4B, n-gram | [9.60s](log/experiments/20261222_102654_qwen3-4b-instruct-2507.json), [8.84s](log/experiments/20261222_112907_qwen3-4b-instruct-2507.json) | [3.46s](log/experiments/20261222_101954_qwen3-4b-instruct-2507.json), [4.40s](log/experiments/20261222_112614_qwen3-4b-instruct-2507.json) | 2.3× |
 | Gemma 4 E2B, MTP | [5.09s](log/experiments/20261222_104923_gemma4-e2b.json), [6.04s](log/experiments/20261222_114800_gemma4-e2b.json) | [2.47s](log/experiments/20261222_104719_gemma4-e2b.json), [3.38s](log/experiments/20261222_115129_gemma4-e2b.json) | 1.9× |

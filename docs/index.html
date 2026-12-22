@@ -3,198 +3,160 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Small models, fast SQL</title>
+<title>Small models, real SQL</title>
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: #fbfbf9; --panel: #fff; --text: #1d2329; --muted: #5d6772; --line: #dcdfe3;
-  --accent: #0f766e; --good: #13795b; --good-bg: #dff3ea; --bad: #b3372b; --bad-bg: #fbe5e1; --mid-bg: #fbf0d3; --code: #f3f4f5;
+  --surface: #fcfcfb; --raised: #ffffff; --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #8a8984;
+  --grid: #d8d7d2; --track: #f0efeb; --accent: #2a78d6; --yes: #1a7a4b; --no: #b93a27; --before: #b9b8b2;
+  --yes-bg: #dff3e8; --no-bg: #fbe4df; --mid-bg: #faefcf;
+  --m0: #2a78d6; --m1: #eb6834; --m2: #1baf7a; --m3: #eda100; --m4: #8a5cd1; --m5: #d6468f; --m6: #6b7280; --m7: #a8642a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14181c; --panel: #1b2126; --text: #e6e9ec; --muted: #9ba6b1; --line: #323a42;
-    --accent: #4fc3b5; --good: #6fd3a8; --good-bg: #173a2d; --bad: #f2968a; --bad-bg: #43211d; --mid-bg: #40361b; --code: #11151a;
+    --surface: #1a1a19; --raised: #222221; --ink: #ffffff; --ink-2: #c3c2b7; --ink-3: #8a8984;
+    --grid: #3a3a37; --track: #262624; --accent: #3987e5; --yes: #5fd39a; --no: #f58a78; --before: #63625d;
+    --yes-bg: #17382a; --no-bg: #43221c; --mid-bg: #40361b;
+    --m0: #3987e5; --m1: #d95926; --m2: #199e70; --m3: #c98500; --m4: #9b6ee0; --m5: #e05a9c; --m6: #9ca3af; --m7: #c07a3a;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, "Segoe UI", sans-serif; }
-main { max-width: 1240px; margin: 0 auto; padding: 16px 20px 20px; }
-h1 { font-size: clamp(1.3rem, 3vw, 1.7rem); line-height: 1.2; margin: 0 0 10px; }
-.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 20px; }
-h2 { font-size: 1.2rem; margin: 0 0 4px; }
-h3 { font-size: 1rem; margin: 0 0 6px; }
-p { max-width: 150ch; margin: 0 0 8px; }
-.muted, small { color: var(--muted); }
-a { color: var(--accent); }
-[role=tablist] { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-[role=tab] { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 14px; font-size: 1rem; white-space: nowrap; }
-[role=tab][aria-selected=true] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-[role=tab]:focus-visible { outline-offset: -3px; }
 [hidden] { display: none !important; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 20px; margin: 10px 0; }
-.facts b { display: block; font-size: 1.3rem; line-height: 1.2; }
-.facts span { display: block; font-size: .85rem; line-height: 1.35; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-top: 10px; }
-.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
-.filters { display: flex; flex-wrap: wrap; gap: 0 18px; }
-.filters .controls { gap: 6px; } .filters button { font-size: .8rem; padding: 3px 8px; }
-button, select { font: inherit; font-size: .9rem; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
-button:hover, select:hover { border-color: var(--accent); }
-button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-button[aria-pressed=false].chip { opacity: .5; }
+body { margin: 0; background: var(--surface); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 1440px; margin: 0 auto; padding: 14px 16px 16px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0 16px; }
+h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 12px; }
+.sub { font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); margin-left: 8px; display: inline-block; }
+.gh { color: var(--ink-2); margin-top: 6px; }
+.gh:hover { color: var(--ink); }
+button, select { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-label { font-size: .9rem; }
-input[type=range] { width: 170px; vertical-align: middle; accent-color: var(--accent); }
-svg { display: block; width: 100%; height: auto; }
-svg text { fill: var(--text); font-size: 13px; }
-svg .axis { fill: var(--muted); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--track); }
+.tabs button { flex: 1 1 auto; padding: 8px 16px; border: 0; border-radius: 9px; font-weight: 600; color: var(--ink-2); background: transparent; }
+.tabs button[aria-selected=true] { background: var(--raised); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+.chips button { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--grid); font-size: 13px; color: var(--ink-3); background: transparent; }
+.chips button[aria-pressed=true] { border-color: var(--ink); color: var(--ink); }
+.chips .gap { width: 12px; }
+.chips button[aria-pressed=false] .sw { opacity: .35; }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; background: var(--c); }
+.caption { color: var(--ink-2); font-size: 13px; margin: 0 0 12px; }
+.caption b { color: var(--ink); }
+#scatter { height: 340px; overflow: hidden; }
+svg { display: block; }
+svg text { fill: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .run { cursor: pointer; }
-.run:hover, .run:focus-visible { stroke: var(--text); stroke-width: 3; outline: none; }
-#tip { position: fixed; pointer-events: none; background: var(--text); color: var(--bg); padding: 7px 10px; border-radius: 6px; font-size: .85rem; line-height: 1.4; max-width: 260px; z-index: 9; }
-.lane { margin: 12px 0; }
-.lane-head { display: flex; justify-content: space-between; gap: 12px; font-size: .9rem; margin-bottom: 4px; }
-.tokens { background: var(--code); border-radius: 6px; padding: 10px; min-height: 92px; font: 13px/1.9 ui-monospace, Consolas, monospace; }
-.tokens span { padding: 1px 3px; margin-right: 3px; border-radius: 3px; white-space: nowrap; }
-.tokens .hit { background: var(--good-bg); color: var(--good); }
-.tokens .miss { background: var(--bad-bg); color: var(--bad); text-decoration: line-through; }
-.bar-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 3px 0; font-size: .9rem; }
-.bar { height: 22px; border-radius: 3px; min-width: 2px; }
-.bar-line { display: flex; align-items: center; gap: 8px; }
-.group { padding: 8px 0; border-top: 1px solid var(--line); }
+.run:hover, .run:focus-visible { stroke: var(--ink); stroke-width: 3; outline: none; }
+.group { padding: clamp(6px, 1.4vh, 16px) 0; border-top: 1px solid var(--track); }
 .group:first-child { border-top: 0; }
+.row { display: grid; grid-template-columns: 112px 118px 1fr; align-items: center; gap: 12px; margin: 4px 0; }
+.name { font-weight: 600; text-align: right; }
+.arm { font-size: 13px; color: var(--ink-2); }
+.lane { height: clamp(22px, 4vh, 34px); display: flex; align-items: center; gap: 10px; }
+.bar { height: 100%; border-radius: 0 4px 4px 0; background: var(--c); flex: none; animation: grow .8s cubic-bezier(.2, .8, .2, 1); }
+@keyframes grow { from { width: 0; } }
+@media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+.val { font-size: 13px; font-variant-numeric: tabular-nums; }
+.val b { font-size: 15px; } .val span { color: var(--ink-2); }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--raised); border: 1px solid var(--grid); border-radius: 10px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); max-width: 280px; }
+.explorer { display: grid; gap: 20px; }
+.explorer > div { min-width: 0; overflow: auto; }
+.marks { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.marks th { padding: 0; font-weight: 600; font-size: 12px; color: var(--ink-3); }
+.marks thead th { font-size: 11px; line-height: 1.2; color: var(--ink-2); vertical-align: bottom; padding-bottom: 6px; width: 54px; }
+.marks tbody th { text-align: left; padding-right: 12px; }
+.marks td { padding: 1px; }
+.marks button { display: block; width: 50px; height: clamp(17px, calc((100vh - 262px) / 20 - 2px), 30px); padding: 0; border: 1px solid transparent; border-radius: 6px; font-size: 12px; line-height: 1; }
+.marks button[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.yes { background: var(--yes-bg); color: var(--yes); } .mid { background: var(--mid-bg); } .nope { background: var(--no-bg); color: var(--no); }
+#detail h2 { font-size: 15px; margin: 0 0 8px; }
+#detail h3 { font-size: 13px; margin: 0 0 6px; }
+.pick { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; margin-bottom: 12px; }
+.pick select { background: var(--raised); border: 1px solid var(--grid); border-radius: 999px; padding: 4px 10px; }
+.pick b.ok { color: var(--yes); } .pick b.bad { color: var(--no); } .dim { color: var(--ink-2); }
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.card { background: var(--raised); border: 1px solid var(--grid); border-radius: 14px; padding: 12px; min-width: 0; }
+pre { margin: 0 0 10px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; font-size: .85rem; }
-.grid th, .grid td { padding: 0; text-align: center; font-weight: 400; }
-.grid th:first-child { text-align: left; padding-right: 12px; white-space: nowrap; }
-.explorer { display: grid; gap: 12px; }
-.explorer > div { min-width: 0; margin: 0; padding: 8px 12px; }
-@media (min-width: 900px) {
-  .explorer { grid-template-columns: auto minmax(0, 1fr); }
-  .explorer > #detail { height: max(440px, calc(100vh - 258px)); overflow: auto; }
+.result { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.result th, .result td { text-align: left; white-space: nowrap; padding: 3px 14px 3px 0; border-top: 1px solid var(--track); }
+@media (min-width: 900px) and (min-height: 600px) {
+  main { height: 100vh; display: flex; flex-direction: column; }
+  section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #scatter, .explorer, #bars { flex: 1; min-height: 0; height: auto; }
+  #bars { overflow: auto; }
+  .explorer { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 }
-.grid thead th { font-size: .68rem; line-height: 1.15; width: 48px; padding-bottom: 4px; vertical-align: bottom; }
-.grid button { display: block; width: 44px; height: max(17px, calc((100vh - 345px) / 20 - 2px)); max-height: 30px; padding: 0; border-radius: 4px; border-color: transparent; font-size: .75rem; line-height: 1; margin: 1px; }
-.grid th { color: var(--muted); font-size: .75rem; }
-.c-good { background: var(--good-bg); color: var(--good); } .c-mid { background: var(--mid-bg); } .c-bad { background: var(--bad-bg); color: var(--bad); }
-.grid button[aria-pressed=true] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
-.compare > div { min-width: 0; }
-pre { background: var(--code); border-radius: 6px; padding: 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: max(200px, calc(100vh - 520px)); font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 0 0 10px; }
-.result td, .result th { border-bottom: 1px solid var(--line); padding: 2px 12px 2px 0; text-align: left; white-space: nowrap; }
-.verdict { font-weight: 600; } .verdict.ok { color: var(--good); } .verdict.no { color: var(--bad); }
-details { border-top: 1px solid var(--line); padding: 10px 0; } details:last-of-type { border-bottom: 1px solid var(--line); }
-summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; }
+@media (max-width: 600px) { .row { grid-template-columns: 84px 1fr; } .row .name { display: none; } .row.first .name { display: block; grid-column: 1 / -1; text-align: left; } }
 </style>
 </head>
 <body>
 <main>
 <header>
-  <div class="top"><h1>Small models now write good SQL, fast, on a laptop</h1><a href="https://github.com/djouallah/semantic_sql_testing">Code and logs</a></div>
-  <div role="tablist" aria-label="Dashboard">
-    <button role="tab" id="tab-speed" aria-controls="speed">Results</button>
-    <button role="tab" id="tab-how" aria-controls="how">How guessing works</button>
-    <button role="tab" id="tab-proof" aria-controls="proof">Does it really help?</button>
-    <button role="tab" id="tab-sql" aria-controls="sql">See the SQL</button>
-    <button role="tab" id="tab-words" aria-controls="words">Words explained</button>
-  </div>
+  <h1>Small models, real SQL <span class="sub">4 GB laptop GPU · 20 business questions · DuckDB</span></h1>
+  <a class="gh" href="https://github.com/djouallah/semantic_sql_testing" aria-label="Source on GitHub"><svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
 </header>
+<div class="tabs" role="tablist" aria-label="Benchmark views">
+  <button role="tab" id="tab-speed" aria-controls="speed">Speed vs accuracy</button>
+  <button role="tab" id="tab-faster" aria-controls="faster">What made it faster</button>
+  <button role="tab" id="tab-sql" aria-controls="sql">SQL by question</button>
+</div>
 
 <section id="speed" role="tabpanel" aria-labelledby="tab-speed">
-  <p id="lead"></p>
-  <div class="facts" id="facts"></div>
-  <p>Each dot is one run of 20 questions: hollow for April, solid for December. Top left is best, and the green box is the goal. Click a dot to see its answers.</p>
-  <div class="panel">
-    <div class="filters"><div class="controls" id="periods"></div><div class="controls" id="models"></div></div>
-    <div id="scatter"></div>
-    <small>Lines join a model's April and December averages. One question is worth 5 points, so a 5-point gap is close to a tie.</small>
-  </div>
+  <div class="chips" id="filters"></div>
+  <p class="caption" id="lead"></p>
+  <div id="scatter"></div>
 </section>
-
-<section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
-  <h2>How guessing makes a model faster</h2>
-  <p>A model normally writes one small piece of text, a <em>token</em>, at a time, and every token takes a full pass through the model. SQL is repetitive, so something much cheaper can guess the next few tokens. The model then checks all the guesses in one pass, keeps the correct ones and throws away the rest.</p>
-  <p>Because the model checks every guess, guessing is meant to change speed, not quality.</p>
-  <div class="panel">
-    <div class="controls">
-      <button id="play">Play</button>
-      <label>Guesses that are right <input type="range" id="hit" min="0" max="95" step="5" value="65"> <output id="hitOut"></output></label>
-      <label>Guesses per pass <input type="range" id="draft" min="1" max="10" value="3"> <output id="draftOut"></output></label>
-    </div>
-    <div class="lane"><div class="lane-head"><b>One token at a time</b><span id="slowCount"></span></div><div class="tokens" id="slow"></div></div>
-    <div class="lane"><div class="lane-head"><b>Guess, then check</b><span id="fastCount"></span></div><div class="tokens" id="fast"></div></div>
-    <p id="simResult" aria-live="polite" style="margin:0"></p>
-    <small>A simplified illustration, not a measurement. It assumes each guess makes a pass 8% slower. Try many guesses with a low hit rate: guessing can make things worse.</small>
-  </div>
+<section id="faster" role="tabpanel" aria-labelledby="tab-faster" hidden>
+  <div class="chips" id="views"></div>
+  <p class="caption" id="why"></p>
+  <div id="bars"></div>
 </section>
-
-<section id="proof" role="tabpanel" aria-labelledby="tab-proof" hidden>
-  <h2>Does it really help?</h2>
-  <p>Comparing April with December mixes several changes: newer software, better settings and guessing. To isolate guessing, these runs used the same laptop, model files and software on the same day, and only switched guessing on or off.</p>
-  <div class="panel" id="bars"></div>
-</section>
-
 <section id="sql" role="tabpanel" aria-labelledby="tab-sql" hidden>
-  <h2>See the SQL</h2>
-  <p>How many December runs got each question right. Pick a cell to compare the SQL. Every row must match, but row order isn't scored.</p>
-  <div class="controls"><span class="muted">Worth a look:</span><button data-example="19">Right query, wrong by 100×</button><button data-example="11">Simple SQL thanks to a good data model</button></div>
-  <div class="explorer"><div class="panel scroll"><table class="grid" id="grid"></table></div><div class="panel" id="detail"></div></div>
-</section>
-
-<section id="words" role="tabpanel" aria-labelledby="tab-words" hidden>
-  <h2>Words explained</h2>
-  <details><summary>Token</summary><p>A small piece of text, often part of a word. Models read and write tokens, so speed is measured in tokens per second.</p></details>
-  <details><summary>Speculative decoding</summary><p>The proper name for the guessing trick above.</p></details>
-  <details><summary>N-gram</summary><p>Guesses by copying from text the model has already seen, such as column names and repeated SQL. It needs no extra model. This test may flatter it, because some examples in the prompt look like the questions.</p></details>
-  <details><summary>MTP (multi-token prediction)</summary><p>Guesses with a small add-on trained alongside the model to predict several tokens ahead.</p></details>
-  <details><summary>Semantic model</summary><p>A description of the tables, how they join and what each business measure means. Every model here gets the same one. It does a lot of the work: sales and returns are already combined in one view, so "net sales" is one subtraction instead of a complicated join.</p></details>
-  <details><summary>Why the same model scores differently each time</summary><p>Models pick words with some randomness, so repeat runs vary by a question or two. That's why every run is shown, not just the best one.</p></details>
-  <details><summary>Test setup</summary><p>NVIDIA RTX A2000 Laptop with 4 GB of GPU memory, llama.cpp, and TPC-DS sample data in DuckDB.</p></details>
+  <div class="chips" id="examples"></div>
+  <p class="caption">December runs that got each question right. Every row must match the reference; row order isn't scored.</p>
+  <div class="explorer"><div><table class="marks" id="marks"></table></div><div id="detail"></div></div>
 </section>
 </main>
-<div id="tip" hidden></div>
+<div class="tip" id="tip" hidden></div>
 
 <script src="data.js"></script>
 <script>
 const NAMES = {
   'qwen3-4b-instruct-2507': 'Qwen3-4B', 'qwen3.5-4b': 'Qwen3.5-4B', 'gemma4-e2b': 'Gemma 4 E2B', 'gemma4-e4b': 'Gemma 4 E4B',
-  'bonsai2-9b': 'Bonsai 2 9B', 'lfm3-1.7b': 'LFM3 1.7B', 'nanbeige4.3-3b': 'Nanbeige 4.3 3B', 'qwen4-35b-a3b': 'Qwen4 35B',
+  'bonsai2-9b': 'Bonsai 2 9B', 'lfm3-1.7b': 'LFM3 1.7B', 'nanbeige4.3-3b': 'Nanbeige 4.3', 'qwen4-35b-a3b': 'Qwen4 35B',
 };
-const COLORS = ['#8b5fbf', '#b0643c', '#2f9e62', '#e08a00', '#2f7fc1', '#d2453d', '#7b8794', '#d0559f'];
+const MAIN = 'qwen3-4b-instruct-2507';
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
-const sec = v => v.toFixed(v < 10 ? 1 : 0) + 's';
+const avg = list => mean(list.map(r => r.seconds));
 const name = m => NAMES[m] || m;
-const specName = s => !s ? 'no guessing' : s.includes('mtp') && s.includes('ngram') ? 'MTP + n-gram' : s.includes('mtp') ? 'MTP' : s.includes('ngram') ? 'n-gram' : s;
+const tech = s => !s ? '' : s.includes('mtp') && s.includes('ngram') ? 'MTP + n-gram' : s.includes('mtp') ? 'MTP' : s.includes('ngram') ? 'n-gram' : s;
 
 const runs = BENCH.runs.map((r, id) => {
   const a = Object.values(r.answers);
-  return { ...r, id, period: r.timestamp < '20260701' ? 'April' : 'December',
-    accuracy: 100 * a.filter(x => x.verdict === 'exact').length / a.length,
-    seconds: mean(a.map(x => x.seconds)),
-    speed: a.reduce((t, x) => t + x.tokens, 0) / Math.max(a.reduce((t, x) => t + x.generation_s, 0), .01) };
+  return { ...r, id, period: r.timestamp < '20260701' ? 'April' : 'December', seconds: mean(a.map(x => x.seconds)),
+    accuracy: 100 * a.filter(x => x.verdict === 'exact').length / a.length };
 });
 const charted = runs.filter(r => !r.experiment);
-const order = Object.keys(NAMES);
-const models = [...new Set(charted.map(r => r.model))].sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
-const color = m => COLORS[models.indexOf(m) % COLORS.length];
-const of = (model, period) => charted.filter(r => r.model === model && r.period === period);
-const when = r => `${r.timestamp.slice(6, 8)} ${r.period.slice(0, 3)} ${r.timestamp.slice(9, 11)}:${r.timestamp.slice(11, 13)}`;
+const rank = m => (Object.keys(NAMES).indexOf(m) + 99) % 99;
+const models = [...new Set(charted.map(r => r.model))].sort((a, b) => rank(a) - rank(b));
+const color = m => `var(--m${models.indexOf(m) % 8})`;
+const of = (m, period) => charted.filter(r => r.model === m && r.period === period);
+const when = r => `${+r.timestamp.slice(6, 8)} ${r.period.slice(0, 3)} ${r.timestamp.slice(9, 11)}:${r.timestamp.slice(11, 13)}`;
+const swatch = m => `<i class="sw" style="--c:${color(m)}"></i>`;
 
 /* Tabs */
 const tabs = [...document.querySelectorAll('[role=tab]')];
 function showTab(id, push = true) {
   if (!tabs.some(b => b.getAttribute('aria-controls') === id)) id = 'speed';
   for (const b of tabs) {
-    const on = b.getAttribute('aria-controls') === id;
-    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
-    $(b.getAttribute('aria-controls')).hidden = !on;
+    const target = b.getAttribute('aria-controls'), on = target === id;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $(target).hidden = !on;
   }
   $('tip').hidden = true;
-  if (id === 'speed') dispatchEvent(new Event('resize'));
   if (push && location.hash.slice(1) !== id) history.pushState(null, '', '#' + id);
-  scrollTo(0, 0);
+  if (id === 'speed') drawScatter();
 }
 for (const b of tabs) b.onclick = () => showTab(b.getAttribute('aria-controls'));
 document.querySelector('[role=tablist]').onkeydown = e => {
@@ -204,182 +166,142 @@ document.querySelector('[role=tablist]').onkeydown = e => {
   e.preventDefault(); tabs[next].focus(); tabs[next].click();
 };
 addEventListener('popstate', () => showTab(location.hash.slice(1), false));
-showTab(location.hash.slice(1), false);
 
-/* Headline */
-{
-  const m = 'qwen3-4b-instruct-2507', a = of(m, 'April'), d = of(m, 'December');
-  const t0 = mean(a.map(r => r.seconds)), t1 = mean(d.map(r => r.seconds));
-  const acc = list => Math.round(mean(list.map(r => r.accuracy)));
-  $('lead').textContent = `The same 4-billion-parameter model, on the same laptop with 4 GB of GPU memory, answers business questions about ${(t0 / t1).toFixed(0)} times faster than it did in April. It is just as accurate as before.`;
-  const best = charted.filter(r => r.accuracy === 100).sort((x, y) => x.seconds - y.seconds)[0];
-  const inBox = charted.filter(r => r.accuracy >= 95 && r.seconds < 5).length;
-  $('facts').innerHTML = [
-    [`${sec(t0)} → ${sec(t1)}`, `${name(m)}, average time per question, April to December`],
-    [`${acc(a)}% → ${acc(d)}%`, `${name(m)}, average accuracy over ${a.length} and ${d.length} runs`],
-    best && [`100% in ${sec(best.seconds)}`, `${name(best.model)}, the fastest perfect run`],
-    [`${inBox} of ${charted.filter(r => r.period === 'December').length}`, 'December runs reached the goal: 95% or better in under 5 seconds'],
-  ].filter(Boolean).map(([b, t]) => `<div><b>${b}</b><span class="muted">${esc(t)}</span></div>`).join('');
+/* Tooltip for anything with data-tip */
+function tip(e) {
+  const el = e.target.closest?.('[data-tip]'); $('tip').hidden = !el; if (!el) return;
+  $('tip').innerHTML = el.dataset.tip;
+  const box = el.getBoundingClientRect(), t = $('tip').getBoundingClientRect();
+  const x = Math.min(box.right + 10, innerWidth - t.width - 8);
+  const y = x < box.right ? box.bottom + 8 : box.top - 10;
+  $('tip').style.left = Math.max(8, x) + 'px';
+  $('tip').style.top = Math.max(8, Math.min(y, innerHeight - t.height - 8)) + 'px';
 }
+document.addEventListener('mouseover', tip); document.addEventListener('focusin', tip);
 
-/* Speed and accuracy */
-const shown = { models: new Set(models), periods: new Set(['April', 'December']) };
-function toggles(el, items, set, label) {
-  el.innerHTML = items.map(i => `<button class="chip" aria-pressed="true" data-v="${esc(i)}">${label(i)}</button>`).join('');
-  el.onclick = e => {
+/* Speed vs accuracy */
+const hidden = new Set();
+{
+  const a = of(MAIN, 'April'), d = of(MAIN, 'December'), acc = l => Math.round(mean(l.map(r => r.accuracy)));
+  $('lead').innerHTML = `<b>${name(MAIN)} went from ${avg(a).toFixed(0)}s to ${avg(d).toFixed(0)}s per question since April, at about the same accuracy (${acc(a)}% → ${acc(d)}%).</b> Top left is best; green is the goal, 95% in under 5s. Hollow is April, solid is December. Click a dot for its SQL.`;
+  $('filters').innerHTML = ['April', 'December'].map(p => `<button aria-pressed="true" data-v="${p}">${p}</button>`).join('') + '<span class="gap"></span>' +
+    models.map(m => `<button aria-pressed="true" data-v="${esc(m)}">${swatch(m)}${esc(name(m))}</button>`).join('');
+  $('filters').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    const v = b.dataset.v; set.has(v) ? set.delete(v) : set.add(v);
-    b.setAttribute('aria-pressed', set.has(v)); drawScatter();
+    const v = b.dataset.v; hidden.has(v) ? hidden.delete(v) : hidden.add(v);
+    b.setAttribute('aria-pressed', !hidden.has(v)); drawScatter();
   };
 }
 function drawScatter() {
-  const el = $('scatter'), W = Math.max(300, el.clientWidth || 1000);
-  const H = Math.min(640, Math.max(280, innerHeight - (el.getBoundingClientRect().top + scrollY) - 62)), L = 48, R = 16, T = 16, B = 46, X = 55, Y0 = 65, Y1 = 102;
+  const el = $('scatter'), W = Math.max(280, el.clientWidth), H = Math.max(240, el.clientHeight);
+  const L = 48, R = 12, T = 22, B = 44, X = Math.ceil(Math.max(...charted.map(r => r.seconds)) / 5) * 5;
+  const Y0 = Math.min(...charted.map(r => r.accuracy)) - 4, Y1 = 101;
   const x = v => L + v / X * (W - L - R), y = v => H - B - (v - Y0) / (Y1 - Y0) * (H - T - B);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Seconds per question against accuracy">`;
-  s += `<rect x="${x(0)}" y="${y(100)}" width="${x(5) - x(0)}" height="${y(95) - y(100)}" fill="var(--good-bg)"/><text x="${x(5) + 6}" y="${y(100) - 5}" class="axis">Goal</text>`;
-  for (let v = 70; v <= 100; v += 5) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
-  for (let v = 0; v <= X; v += 5) s += `<text class="axis" x="${x(v)}" y="${H - B + 20}" text-anchor="middle">${v}</text>`;
-  s += `<text class="axis" x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">Average seconds per question (left is faster)</text>`;
-  let labels = '';
-  const visible = charted.filter(r => shown.models.has(r.model) && shown.periods.has(r.period));
-  if (shown.periods.size === 2) for (const m of models.filter(m => shown.models.has(m))) {
+  const step = W < 600 ? 10 : 5;
+  let s = `<svg width="${W}" height="${H}" role="group" aria-label="Seconds per question against accuracy">`, labels = '';
+  s += `<rect x="${x(0)}" y="${y(100)}" width="${x(5) - x(0)}" height="${y(95) - y(100)}" rx="4" fill="var(--yes-bg)"/>`;
+  for (let v = Math.ceil(Y0 / 5) * 5; v <= 100; v += 5) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width=".7"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
+  for (let v = 0; v <= X; v += step) s += `<text x="${x(v)}" y="${H - B + 18}" text-anchor="middle">${v}s</text>`;
+  s += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">Average seconds per question</text>`;
+  const on = r => !hidden.has(r.model) && !hidden.has(r.period);
+  if (!hidden.has('April') && !hidden.has('December')) for (const m of models.filter(m => !hidden.has(m))) {
     const a = of(m, 'April'), d = of(m, 'December'); if (!a.length || !d.length) continue;
-    const p = list => [x(mean(list.map(r => r.seconds))), y(mean(list.map(r => r.accuracy)))];
-    const [x0, y0] = p(a), [x1, y1] = p(d), k = mean(a.map(r => r.seconds)) / mean(d.map(r => r.seconds));
-    s += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${color(m)}" stroke-width="2" stroke-dasharray="5 4" opacity=".75"/>`;
-    labels += `<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2 - 8}" text-anchor="middle" style="fill:${color(m)};font-weight:600;paint-order:stroke;stroke:var(--panel);stroke-width:4px">${k.toFixed(1)}× faster</text>`;
+    const at = l => [x(avg(l)), y(mean(l.map(r => r.accuracy)))], [x0, y0] = at(a), [x1, y1] = at(d);
+    s += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${color(m)}" stroke-width="2" stroke-dasharray="5 4" opacity=".7"/>`;
+    labels += `<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2 - 9}" text-anchor="middle" style="fill:${color(m)};font-weight:700;paint-order:stroke;stroke:var(--surface);stroke-width:5px">${(avg(a) / avg(d)).toFixed(1)}× faster</text>`;
   }
-  for (const r of visible) {
-    const c = color(r.model), solid = r.period === 'December';
-    s += `<circle class="run" data-id="${r.id}" tabindex="0" role="button" aria-label="${esc(`${name(r.model)}, ${r.period}, ${r.accuracy}% correct, ${sec(r.seconds)} per question`)}" cx="${x(r.seconds)}" cy="${y(r.accuracy)}" r="8" fill="${solid ? c : 'var(--panel)'}" stroke="${solid ? 'var(--panel)' : c}" stroke-width="2"/>`;
+  for (const r of charted.filter(on)) {
+    const c = color(r.model), solid = r.period === 'December', t = tech(r.spec_type);
+    const info = `<b>${esc(name(r.model))}</b> · ${when(r)}<br>${r.accuracy}% correct<br>${r.seconds.toFixed(1)}s per question${t ? '<br>' + t : ''}`;
+    s += `<circle class="run" data-id="${r.id}" data-tip="${esc(info)}" tabindex="0" role="button" aria-label="${esc(`${name(r.model)}, ${r.period}, ${r.accuracy}% correct, ${r.seconds.toFixed(1)}s per question`)}" cx="${x(r.seconds)}" cy="${y(r.accuracy)}" r="8" fill="${solid ? c : 'var(--surface)'}" stroke="${solid ? 'var(--surface)' : c}" stroke-width="2"/>`;
   }
-  $('scatter').innerHTML = s + labels + '</svg>';
+  el.innerHTML = s + labels + '</svg>';
 }
-function tip(e) {
-  const el = e.target.closest?.('.run'); $('tip').hidden = !el; if (!el) return;
-  const r = runs[el.dataset.id], box = el.getBoundingClientRect();
-  $('tip').innerHTML = `<b>${esc(name(r.model))}</b>, ${when(r)}<br>${r.accuracy}% correct, ${r.seconds.toFixed(2)}s per question<br>${Math.round(r.speed)} tokens/s${r.period === 'December' ? ', ' + specName(r.spec_type) : ''}`;
-  $('tip').style.left = Math.max(8, Math.min(box.right + 10, innerWidth - 270)) + 'px';
-  $('tip').style.top = Math.max(8, box.top - 20) + 'px';
-}
-toggles($('periods'), ['April', 'December'], shown.periods, i => i + ' 2026');
-toggles($('models'), models, shown.models, m => `<span class="dot" style="background:${color(m)}"></span>${esc(name(m))}`);
-drawScatter();
 addEventListener('resize', () => { if (!$('speed').hidden) drawScatter(); });
-for (const ev of ['mouseover', 'focusin']) $('scatter').addEventListener(ev, tip);
-for (const ev of ['mouseleave', 'focusout']) $('scatter').addEventListener(ev, () => $('tip').hidden = true);
-addEventListener('scroll', () => $('tip').hidden = true, { passive: true });
 function openRun(e) {
   const el = e.target.closest('.run'); if (!el) return;
   const r = runs[el.dataset.id], miss = Object.entries(r.answers).find(([, a]) => a.verdict !== 'exact');
   select(r.model, miss ? +miss[0] : 1, r.id); showTab('sql'); $('tab-sql').focus();
 }
-$('scatter').addEventListener('click', openRun);
-$('scatter').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRun(e); } });
+$('scatter').onclick = openRun;
+$('scatter').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRun(e); } };
 
-/* Guessing illustration */
-const TOKENS = 'SELECT s . s_store_name , SUM( v . sale_amount ) - SUM( v . return_amount ) AS net_sales FROM v_transactions v JOIN store s ON v . store_sk = s . s_store_sk GROUP BY s . s_store_name ORDER BY net_sales ;'.split(' ');
-let timer;
-function simulate(p, k) {
-  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const passes = []; let done = 0, time = 0;
-  while (done < TOKENS.length) {
-    const guesses = Math.min(k, TOKENS.length - done); let hits = 0;
-    while (hits < guesses && rnd() < p) hits++;
-    time += 1 + .08 * guesses;
-    passes.push({ at: done, hits, missed: hits < guesses, time });
-    done += hits + 1;
-  }
-  return passes;
-}
-function drawSim(t = Infinity) {
-  const p = $('hit').value / 100, k = +$('draft').value, passes = simulate(p, k), total = passes.at(-1).time;
-  $('hitOut').textContent = $('hit').value + '%'; $('draftOut').textContent = k;
-  const n = Math.min(TOKENS.length, Math.floor(t));
-  $('slow').innerHTML = TOKENS.slice(0, n).map(w => `<span>${esc(w)}</span>`).join(' ') + ' ';
-  $('slowCount').textContent = `${n} passes`;
-  const past = passes.filter(x => x.time <= t); let html = '';
-  past.forEach((x, i) => {
-    html += TOKENS.slice(x.at, x.at + x.hits).map(w => `<span class="hit">${esc(w)}</span>`).join(' ') + ' ';
-    if (i === past.length - 1 && x.missed && t !== Infinity) html += '<span class="miss">wrong guess</span> ';
-    html += TOKENS.slice(x.at + x.hits, x.at + x.hits + 1).map(w => `<span>${esc(w)}</span>`).join(' ') + ' ';
-  });
-  $('fast').innerHTML = html;
-  $('fastCount').textContent = `${past.length} passes, green tokens were guessed`;
-  const ratio = TOKENS.length / total;
-  $('simResult').innerHTML = t < TOKENS.length || t < total ? '&nbsp;' : ratio >= 1.05 ? `<b>${ratio.toFixed(1)}× faster</b> with these settings.` : ratio <= .95 ? `<b>${(1 / ratio).toFixed(1)}× slower.</b> Too much time is wasted checking bad guesses.` : '<b>About the same speed.</b>';
-  return Math.max(TOKENS.length, total);
-}
-$('play').onclick = () => {
-  clearInterval(timer);
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return drawSim();
-  let t = 0; const end = drawSim(0);
-  timer = setInterval(() => { t += .5; if (t >= end) { clearInterval(timer); drawSim(); } else drawSim(t); }, 70);
+/* What made it faster */
+const VIEWS = {
+  'Since April': {
+    why: '<b>Same models, same laptop.</b> The speed comes from MTP and n-gram support in llama.cpp, plus newer builds and better settings.',
+    groups: () => models.map(m => [m, [['April', of(m, 'April')], ['December', of(m, 'December')]]]),
+  },
+  'MTP / n-gram on vs off': {
+    why: '<b>Same day, same llama.cpp build.</b> Only MTP or n-gram was switched on, so this is their share of the gain.',
+    groups: () => models.map(m => {
+      const arms = {};
+      for (const r of runs.filter(r => r.model === m && r.timestamp.startsWith('20261222'))) (arms[tech(r.spec_type) || 'Off'] ??= []).push(r);
+      const { Off = [], ...on } = arms;
+      return [m, [['Off', Off], ...Object.entries(on).sort((a, b) => avg(b[1]) - avg(a[1]))]];
+    }),
+  },
 };
-for (const id of ['hit', 'draft']) $(id).oninput = () => { clearInterval(timer); drawSim(); };
-drawSim();
-
-/* Guessing on and off, same day */
-{
-  const day = '20261222', groups = [];
-  for (const m of models) {
-    const arms = {};
-    for (const r of runs.filter(r => r.model === m && r.timestamp.startsWith(day))) (arms[specName(r.spec_type)] ??= []).push(r);
-    if (arms['no guessing'] && Object.keys(arms).length > 1) groups.push([m, arms, mean(arms['no guessing'].map(r => r.seconds))]);
-  }
-  const max = Math.max(...groups.map(g => g[2]));
-  groups.sort((a, b) => b[2] - a[2]);
-  $('bars').innerHTML = groups.map(([m, arms, off]) => `<div class="group"><h3>${esc(name(m))}</h3>` +
-    Object.entries(arms).sort((a, b) => (b[0] === 'no guessing') - (a[0] === 'no guessing') || mean(b[1].map(r => r.seconds)) - mean(a[1].map(r => r.seconds))).map(([arm, list]) => {
-      const t = mean(list.map(r => r.seconds)), base = arm === 'no guessing';
-      return `<div class="bar-row"><span>${esc(arm[0].toUpperCase() + arm.slice(1))}</span><div class="bar-line"><div class="bar" style="width:${t / max * 62}%;background:${base ? 'var(--muted)' : color(m)}"></div><span><b>${t.toFixed(1)}s</b>${base ? '' : ` ${(off / t).toFixed(1)}× faster`} <small>(${list.length === 1 ? '1 run' : list.map(r => r.seconds.toFixed(1)).join(', ')})</small></span></div></div>`;
-    }).join('') + '</div>').join('') + '<small>Average seconds per question; shorter is better. Numbers in brackets are the individual runs.</small>';
+function drawBars(view) {
+  $('views').innerHTML = Object.keys(VIEWS).map(v => `<button aria-pressed="${v === view}">${v}</button>`).join('');
+  $('why').innerHTML = VIEWS[view].why + ' Average seconds per question; shorter is better.';
+  const groups = VIEWS[view].groups().filter(([, arms]) => arms.length > 1 && arms.every(([, l]) => l.length)).sort((a, b) => avg(b[1][0][1]) - avg(a[1][0][1]));
+  const max = Math.max(...groups.flatMap(([, arms]) => arms.map(([, l]) => avg(l))));
+  $('bars').innerHTML = groups.map(([m, arms]) => '<div class="group">' + arms.map(([arm, list], i) => {
+    const used = [...new Set(list.map(r => tech(r.spec_type)).filter(Boolean))].join(', ');
+    const note = i && arm !== used && used ? ` · ${used}` : '';
+    const info = `<b>${esc(name(m))}</b> · ${esc(arm)}<br>` + list.map(r => `${r.seconds.toFixed(1)}s, ${r.accuracy}% correct`).join('<br>');
+    return `<div class="row${i ? '' : ' first'}"><div class="name">${i ? '' : esc(name(m))}</div><div class="arm">${esc(arm)}</div><div class="lane" tabindex="0" data-tip="${esc(info)}"><div class="bar" style="--c:${i ? color(m) : 'var(--before)'};width:${avg(list) / max * 68}%"></div><div class="val"><b>${avg(list).toFixed(1)}s</b> <span>${i ? `${(avg(arms[0][1]) / avg(list)).toFixed(1)}× faster${note} · ` : ''}${list.length} run${list.length > 1 ? 's' : ''}</span></div></div></div>`;
+  }).join('') + '</div>').join('');
 }
+$('views').onclick = e => { const b = e.target.closest('button'); if (b) drawBars(b.textContent); };
 
-/* SQL explorer */
-const REASONS = { exact: 'Correct: every row matches', superset: 'Wrong: extra columns', mismatch: 'Wrong: values differ from the reference', row_mismatch: 'Wrong: different number of rows', error: 'Failed: the query did not run', no_baseline: 'No reference answer' };
-let current = {};
+/* SQL by question */
+const REASONS = { exact: 'Correct', superset: 'Wrong: extra columns', mismatch: 'Wrong: values differ', row_mismatch: 'Wrong: different number of rows', error: 'Failed to run', no_baseline: 'No reference' };
+const EXAMPLES = [['Q11: net sales in one simple query', 11, true], ['Q19: right brands, numbers off by 100×', 19, false]];
 const body = sql => String(sql ?? '').replace(/^(\s*--[^\n]*\n)+/, '');
-const latest = m => of(m, 'December');
-function drawGrid() {
-  const q = BENCH.questions;
-  const ms = models.filter(m => latest(m).length);
-  $('grid').innerHTML = `<thead><tr><th>Question</th>${ms.map(m => `<th scope="col"><span class="dot" style="background:${color(m)};margin:0"></span><br>${esc(name(m))}</th>`).join('')}</tr></thead><tbody>` +
-    q.map(x => `<tr title="${esc(x.question)}"><th scope="row">${x.nbr}</th>` + ms.map(m => {
-      const list = latest(m), ok = list.filter(r => r.answers[x.nbr]?.verdict === 'exact').length;
-      const cls = ok === list.length ? 'c-good' : ok ? 'c-mid' : 'c-bad';
-      return `<td><button class="${cls}" data-m="${esc(m)}" data-q="${x.nbr}" aria-pressed="${current.m === m && current.q === x.nbr}" aria-label="${esc(name(m))}, question ${x.nbr}: ${ok} of ${list.length} runs correct">${ok}/${list.length}</button></td>`;
+let current = {};
+function drawMarks() {
+  const ms = models.filter(m => of(m, 'December').length);
+  $('marks').innerHTML = `<thead><tr><th></th>${ms.map(m => `<th scope="col">${esc(name(m))}</th>`).join('')}</tr></thead><tbody>` + BENCH.questions.map(q =>
+    `<tr><th scope="row">Q${q.nbr}</th>` + ms.map(m => {
+      const l = of(m, 'December'), ok = l.filter(r => r.answers[q.nbr]?.verdict === 'exact').length;
+      return `<td><button class="${ok === l.length ? 'yes' : ok ? 'mid' : 'nope'}" data-m="${esc(m)}" data-q="${q.nbr}" data-tip="${esc(esc(q.question))}" aria-pressed="${current.m === m && current.q === q.nbr}" aria-label="${esc(name(m))}, question ${q.nbr}: ${ok} of ${l.length} runs correct">${ok}/${l.length}</button></td>`;
     }).join('') + '</tr>').join('') + '</tbody>';
 }
-function rowsTable(a) {
-  if (!a.rows?.length) return '<p class="muted">No rows stored.</p>';
+function table(a) {
+  if (!a.rows?.length) return '<span class="dim">No rows stored</span>';
   const cols = Object.keys(a.rows[0]), show = v => typeof v === 'number' && !Number.isInteger(v) ? v.toLocaleString('en', { maximumFractionDigits: 2 }) : v;
-  return `<div class="scroll"><table class="result"><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${a.rows.map(r => `<tr>${cols.map(c => `<td>${esc(show(r[c]))}</td>`).join('')}</tr>`).join('')}</table></div><small>${a.rows.length < a.row_count ? `First ${a.rows.length} of ${a.row_count.toLocaleString('en')} rows` : `${a.row_count} row${a.row_count === 1 ? '' : 's'}`}</small>`;
+  return `<div class="scroll"><table class="result"><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${a.rows.map(r => `<tr>${cols.map(c => `<td>${esc(show(r[c]))}</td>`).join('')}</tr>`).join('')}</table></div>` +
+    (a.row_count > a.rows.length ? `<span class="caption">First ${a.rows.length} of ${a.row_count.toLocaleString('en')} rows</span>` : '');
 }
 function select(m, q, id) {
-  const list = charted.filter(r => r.model === m);
-  const run = runs[id] ?? latest(m).find(r => r.answers[q]?.verdict !== 'exact') ?? latest(m).at(-1) ?? list.at(-1);
+  const list = charted.filter(r => r.model === m), dec = of(m, 'December');
+  const run = runs[id] ?? dec.find(r => r.answers[q]?.verdict !== 'exact') ?? dec.at(-1) ?? list.at(-1);
   const ref = BENCH.questions.find(x => x.nbr === q), a = run.answers[q], ok = a.verdict === 'exact';
-  current = { m, q }; drawGrid();
-  $('detail').innerHTML = `<h3>Question ${q}</h3><p>${esc(ref.question)}</p>
-    <div class="controls"><label>${esc(name(m))} run <select id="runPick">${list.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${when(r)}: ${r.answers[q]?.verdict === 'exact' ? 'correct' : 'wrong'}, ${sec(r.answers[q]?.seconds ?? 0)}</option>`).join('')}</select></label>
-    <span class="verdict ${ok ? 'ok' : 'no'}">${REASONS[a.verdict] || a.verdict}</span><span class="muted">${a.seconds}s, ${a.tokens} tokens</span></div>
-    <div class="compare"><div><h3>${esc(name(m))}</h3><pre tabindex="0">${esc(body(a.sql))}</pre>${a.error ? `<p class="muted">${esc(a.error)}</p>` : rowsTable(a)}</div>
-    <div><h3>Reference (Claude Opus 4.6)</h3><pre tabindex="0">${esc(body(ref.sql))}</pre>${rowsTable(ref)}</div></div>`;
-  $('runPick').onchange = e => { select(m, q, +e.target.value); $('runPick').focus(); };
+  current = { m, q }; drawMarks();
+  $('examples').innerHTML = EXAMPLES.map(([t, n]) => `<button data-n="${n}" aria-pressed="${m === MAIN && q === n}">${t}</button>`).join('');
+  $('detail').innerHTML = `<h2>Q${q}. ${esc(ref.question)}</h2>
+    <div class="pick"><select id="pick" aria-label="Run">${list.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${esc(name(m))} · ${when(r)} · ${r.answers[q]?.verdict === 'exact' ? 'correct' : 'wrong'}</option>`).join('')}</select><b class="${ok ? 'ok' : 'bad'}">${REASONS[a.verdict] || a.verdict}</b><span class="dim">${a.seconds.toFixed(1)}s</span></div>
+    <div class="duo"><div class="card"><h3>${swatch(m)}${esc(name(m))}</h3><pre>${esc(body(a.sql))}</pre>${a.error ? `<span class="dim">${esc(a.error)}</span>` : table(a)}</div>
+    <div class="card"><h3>Reference: Claude Opus 4.6</h3><pre>${esc(body(ref.sql))}</pre>${table(ref)}</div></div>`;
+  $('detail').scrollTop = 0;
+  $('pick').onchange = e => { select(m, q, +e.target.value); $('pick').focus(); };
 }
-$('grid').onclick = e => {
+$('marks').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  select(b.dataset.m, +b.dataset.q);
-  $('grid').querySelector('[aria-pressed=true]').focus();
+  select(b.dataset.m, +b.dataset.q); $('marks').querySelector('[aria-pressed=true]').focus();
 };
-document.querySelectorAll('[data-example]').forEach(b => b.onclick = () => {
-  const q = +b.dataset.example, m = 'qwen3-4b-instruct-2507';
-  const pick = latest(m).filter(r => (r.answers[q].verdict === 'exact') === (q === 11)).sort((x, y) => y.accuracy - x.accuracy)[0];
-  select(m, q, pick?.id);
-});
-select('qwen3-4b-instruct-2507', 11);
+$('examples').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const [, q, right] = EXAMPLES.find(x => x[1] === +b.dataset.n);
+  const pick = of(MAIN, 'December').filter(r => (r.answers[q].verdict === 'exact') === right).sort((x, y) => y.accuracy - x.accuracy)[0];
+  select(MAIN, q, pick?.id);
+};
+
+drawBars('Since April');
+select(MAIN, 11);
+showTab(location.hash.slice(1), false);
 </script>
 </body>
 </html>
