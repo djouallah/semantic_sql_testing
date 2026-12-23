@@ -20,7 +20,7 @@ To separate these tricks from other software updates, I [switched them off and o
 
 ## Why I'm optimistic
 
-I'm very optimistic that this is just the beginning. [Andrej Karpathy](https://www.youtube.com/watch?v=jfqDiCSu4PI) has suggested that a billion parameters might be enough for a model that knows very little about the world but can reason and use tools to look things up.
+I'm very optimistic that this is just the beginning. [Andrej Karpathy](https://www.youtube.com/watch?v=jfqDiCSu4PI) has theorized that a billion parameters might be enough for a model that knows very little about the world but can reason and use tools to look things up.
 
 That sounds pretty reasonable to me. I don't expect a model to know how my business calculates net sales. That's what the semantic model is for. I just need it to read the definition and write the right SQL.
 
