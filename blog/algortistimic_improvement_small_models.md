@@ -18,4 +18,10 @@ For Qwen, llama.cpp used **n-grams**. If the model starts writing `SUM(sale_amou
 
 To separate these tricks from other software updates, I [switched them off and on](../FINDINGS.md#where-the-speedup-comes-from) using the same llama.cpp build. N-grams alone made Qwen **2.3 times faster**. MTP made Gemma **3 times faster** in one pair of runs. Repetitive SQL is particularly friendly to these tricks, so I wouldn't expect the same gains everywhere.
 
-That's what I love about algorithmic improvements. If a new GPU comes out tomorrow, I have to buy it. When someone figures out how to get more out of the GPU I already own, I just download a new executable.
+## Why I'm optimistic
+
+I'm very optimistic that this is just the beginning. [Andrej Karpathy](https://www.youtube.com/watch?v=jfqDiCSu4PI) has suggested that a billion parameters might be enough for a model that knows very little about the world but can reason and use tools to look things up.
+
+That sounds pretty reasonable to me. I don't expect a model to know how my business calculates net sales. That's what the semantic model is for. I just need it to read the definition and write the right SQL.
+
+I can easily imagine running this benchmark again with a one-billion-parameter model and getting 19 out of 20 right on the same laptop.
