@@ -24,3 +24,6 @@ llama_server.log
 
 # Rejected benchmark runs kept locally
 /log/failed/
+
+# Local blog drafts
+/blog/
